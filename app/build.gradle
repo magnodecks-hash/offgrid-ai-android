@@ -37,7 +37,7 @@ android {
                           "-DLLAMA_BUILD_SERVER=OFF",
                           "-DLLAMA_BUILD_COMMON=OFF",
                           "-DBUILD_SHARED_LIBS=OFF"
-                cppFlags "-std=c++17 -O3 -fno-exceptions -fno-rtti"
+                cppFlags "-std=c++17 -O3"
             }
         }
     }
