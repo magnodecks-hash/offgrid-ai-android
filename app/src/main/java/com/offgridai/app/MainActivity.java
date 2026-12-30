@@ -757,9 +757,9 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
 
-        // Crash-safe low-RAM threads & batch for 1 GB RAM devices
-        int threads = Math.max(1, Math.min(3, Runtime.getRuntime().availableProcessors()));
-        boolean ok = engine.nativeLoadModel(modelFile.getAbsolutePath(), ctxSize, threads, 64);
+        // Crash-safe low-RAM threads & batch for 1 GB RAM devices (avoids big.LITTLE spinlock stalls)
+        int threads = Math.max(1, Math.min(2, Runtime.getRuntime().availableProcessors()));
+        boolean ok = engine.nativeLoadModel(modelFile.getAbsolutePath(), ctxSize, threads, 32);
         isModelLoading = false;
 
         if (ok) {
@@ -1089,35 +1089,55 @@ public class MainActivity extends AppCompatActivity {
             public void run() {
                 final StringBuilder reply = new StringBuilder(prefixText);
                 final long startMs = System.currentTimeMillis();
+                int count = -99;
+                String crashError = null;
 
-                int count = engine.nativeGenerate(
-                        fullPrompt,
-                        maxTokens,
-                        temperature,
-                        0.9f,
-                        40,
-                        1.12f,
-                        new LlamaEngine.TokenCallback() {
-                            @Override
-                            public void onToken(String token) {
-                                reply.append(token);
-                                final String current = reply.toString();
-                                runOnUiThread(new Runnable() {
-                                    @Override
-                                    public void run() {
-                                        assistantMsg.text = current;
-                                        chatAdapter.notifyDataSetChanged();
-                                        scrollToBottom();
-                                    }
-                                });
+                try {
+                    count = engine.nativeGenerate(
+                            fullPrompt,
+                            maxTokens,
+                            temperature,
+                            0.9f,
+                            40,
+                            1.12f,
+                            new LlamaEngine.TokenCallback() {
+                                @Override
+                                public void onToken(String token) {
+                                    reply.append(token);
+                                    final String current = reply.toString();
+                                    runOnUiThread(new Runnable() {
+                                        @Override
+                                        public void run() {
+                                            assistantMsg.text = current;
+                                            chatAdapter.notifyDataSetChanged();
+                                            scrollToBottom();
+                                        }
+                                    });
+                                }
+
+                                @Override
+                                public void onStatus(String status) {
+                                    setStatus(status);
+                                }
                             }
-                        }
-                );
+                    );
+                } catch (Throwable t) {
+                    crashError = t.getClass().getSimpleName() + ": " + t.getMessage();
+                }
 
-                final String finalText = reply.toString().trim().length() > 0
-                        ? reply.toString().trim()
-                        : i18n.t("[No output]", "[Sin respuesta]");
-                appDb.updateMessage(assistantMsg.id, finalText);
+                String finalText = reply.toString().trim();
+                if (count < 0 || crashError != null) {
+                    String errDetail = (crashError != null) ? crashError : engine.nativeGetLastError();
+                    finalText = i18n.t(
+                            "[Error generating reply: " + (errDetail != null && errDetail.length() > 0 ? errDetail : ("code " + count)) + "]",
+                            "[Error al generar respuesta: " + (errDetail != null && errDetail.length() > 0 ? errDetail : ("código " + count)) + "]"
+                    );
+                } else if (finalText.length() == 0) {
+                    finalText = i18n.t("[No output]", "[Sin respuesta]");
+                }
+
+                final String finalOut = finalText;
+                appDb.updateMessage(assistantMsg.id, finalOut);
 
                 final long elapsedSec = Math.max(1L, (System.currentTimeMillis() - startMs) / 1000L);
                 isGenerating = false;
@@ -1125,17 +1145,17 @@ public class MainActivity extends AppCompatActivity {
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
-                        assistantMsg.text = finalText;
+                        assistantMsg.text = finalOut;
                         chatAdapter.notifyDataSetChanged();
                         updateSendControls();
                     }
                 });
 
-                if (count >= 0) {
+                if (count >= 0 && crashError == null) {
                     double tps = (double) count / (double) elapsedSec;
                     setStatus(String.format(Locale.US, "OFFLINE • %d tok (%.1f tok/s)", count, tps));
                 } else {
-                    setStatus(i18n.t("Generation failed", "Error generando respuesta"));
+                    setStatus(i18n.t("Generation error", "Error al generar"));
                 }
             }
         }).start();
@@ -1152,27 +1172,30 @@ public class MainActivity extends AppCompatActivity {
         // Inject concise long-term memory notes
         List<AppDatabase.MemoryNote> mems = appDb.listMemories();
         if (!mems.isEmpty()) {
-            sb.append("\nUser memory:");
-            int maxMem = Math.min(mems.size(), 5);
+            sb.append("\nMemory:");
+            int maxMem = Math.min(mems.size(), 4);
             for (int i = 0; i < maxMem; i++) {
-                sb.append("\n- ").append(mems.get(i).note);
+                sb.append(" ").append(mems.get(i).note).append(".");
             }
         }
 
         // Inject verified Scryfall card text when present
         if (verifiedMtgContext != null && verifiedMtgContext.length() > 0) {
-            sb.append("\nVerified MTG Database Context (use ONLY these facts, never invent cards or rulings):\n");
-            sb.append(verifiedMtgContext);
+            sb.append("\nMTG DB:\n").append(verifiedMtgContext);
         }
         sb.append("<|im_end|>\n");
 
-        // Keep last 4 turns to stay well inside 512-token low-RAM context
-        int startIdx = Math.max(0, messages.size() - 5);
+        // Keep last 3 messages max & skip the welcome tip so "hello" prefills fast
+        int startIdx = Math.max(0, messages.size() - 4);
         for (int i = startIdx; i < messages.size() - 1; i++) {
             ChatMessage m = messages.get(i);
             String txt = m.text;
-            if (txt.length() > 260) {
-                txt = txt.substring(0, 260);
+            if (m.role == ChatMessage.ROLE_ASSISTANT &&
+                    (txt.startsWith("Tlamatini Ready") || txt.startsWith("Tlamatini Listo"))) {
+                continue;
+            }
+            if (txt.length() > 220) {
+                txt = txt.substring(0, 220);
             }
             if (m.role == ChatMessage.ROLE_USER) {
                 sb.append("<|im_start|>user\n").append(txt).append("<|im_end|>\n");

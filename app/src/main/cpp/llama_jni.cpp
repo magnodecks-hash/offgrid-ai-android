@@ -15,13 +15,14 @@ struct LlamaState {
     llama_model   * model   = nullptr;
     llama_context * ctx     = nullptr;
     const llama_vocab * vocab = nullptr;
-    int n_ctx     = 1024;
-    int n_batch   = 128;
+    int n_ctx     = 512;
+    int n_batch   = 32;
     int n_threads = 2;
     std::atomic<bool> stop_flag{false};
 };
 
 static LlamaState * g_state = nullptr;
+static std::string g_last_error;
 
 static void free_state() {
     if (!g_state) return;
@@ -41,12 +42,32 @@ static void android_log_cb(enum ggml_log_level level, const char * text, void * 
     (void) user_data;
     if (level == GGML_LOG_LEVEL_ERROR) {
         LOGE("%s", text);
+        if (text && std::strlen(text) > 0) {
+            g_last_error = text;
+        }
     } else if (level == GGML_LOG_LEVEL_INFO) {
         LOGI("%s", text);
     }
 }
 
+static void emit_status(JNIEnv * env, jobject callback, jmethodID on_status, const std::string & msg) {
+    if (!on_status || !callback) return;
+    jstring jmsg = env->NewStringUTF(msg.c_str());
+    if (jmsg) {
+        env->CallVoidMethod(callback, on_status, jmsg);
+        env->DeleteLocalRef(jmsg);
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+        }
+    }
+}
+
 extern "C" {
+
+JNIEXPORT jstring JNICALL
+Java_com_offgridai_app_LlamaEngine_nativeGetLastError(JNIEnv * env, jobject /* thiz */) {
+    return env->NewStringUTF(g_last_error.c_str());
+}
 
 JNIEXPORT jboolean JNICALL
 Java_com_offgridai_app_LlamaEngine_nativeLoadModel(
@@ -58,12 +79,14 @@ Java_com_offgridai_app_LlamaEngine_nativeLoadModel(
         jint n_batch) {
 
     free_state();
+    g_last_error.clear();
 
     llama_log_set(android_log_cb, nullptr);
     llama_backend_init();
 
     const char * model_path = env->GetStringUTFChars(model_path_j, nullptr);
     if (!model_path) {
+        g_last_error = "Null model path";
         return JNI_FALSE;
     }
 
@@ -79,19 +102,23 @@ Java_com_offgridai_app_LlamaEngine_nativeLoadModel(
     env->ReleaseStringUTFChars(model_path_j, model_path);
 
     if (!model) {
-        LOGE("Failed to load model");
+        if (g_last_error.empty()) g_last_error = "llama_model_load_from_file returned null";
+        LOGE("Failed to load model: %s", g_last_error.c_str());
         return JNI_FALSE;
     }
 
     llama_context_params cparams = llama_context_default_params();
-    cparams.n_ctx = (uint32_t)(n_ctx > 256 ? n_ctx : 1024);
-    cparams.n_batch = (uint32_t)(n_batch > 32 ? n_batch : 128);
+    cparams.n_ctx = (uint32_t)(n_ctx > 256 ? n_ctx : 512);
+    cparams.n_batch = (uint32_t)(n_batch >= 16 ? n_batch : 32);
+    cparams.n_ubatch = cparams.n_batch;
     cparams.n_threads = n_threads > 0 ? n_threads : 2;
     cparams.n_threads_batch = cparams.n_threads;
+    cparams.no_perf = true;
 
     llama_context * ctx = llama_init_from_model(model, cparams);
     if (!ctx) {
-        LOGE("Failed to create llama context");
+        if (g_last_error.empty()) g_last_error = "llama_init_from_model returned null (low RAM?)";
+        LOGE("Failed to create llama context: %s", g_last_error.c_str());
         llama_model_free(model);
         return JNI_FALSE;
     }
@@ -149,17 +176,29 @@ Java_com_offgridai_app_LlamaEngine_nativeGenerate(
         jfloat repeat_penalty,
         jobject callback) {
 
+    g_last_error.clear();
+
     if (!g_state || !g_state->model || !g_state->ctx || !g_state->vocab) {
+        g_last_error = "Model not loaded";
         return -1;
     }
 
-    g_state->stop_flag.store(false);
+    jclass cb_class = env->GetObjectClass(callback);
+    jmethodID on_token = env->GetMethodID(cb_class, "onToken", "(Ljava/lang/String;)V");
+    jmethodID on_status = env->GetMethodID(cb_class, "onStatus", "(Ljava/lang/String;)V");
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        on_status = nullptr;
+    }
 
-    // Clear KV cache for clean, predictable low-RAM prompt evaluation
+    g_state->stop_flag.store(false);
     llama_kv_cache_clear(g_state->ctx);
 
     const char * prompt_c = env->GetStringUTFChars(prompt_j, nullptr);
-    if (!prompt_c) return -2;
+    if (!prompt_c) {
+        g_last_error = "Null prompt";
+        return -2;
+    }
     std::string prompt(prompt_c);
     env->ReleaseStringUTFChars(prompt_j, prompt_c);
 
@@ -172,8 +211,8 @@ Java_com_offgridai_app_LlamaEngine_nativeGenerate(
             (int32_t)prompt.size(),
             tokens.data(),
             (int32_t)tokens.size(),
-            true,   // add_special
-            true    // parse_special (so <|im_start|> / <|im_end|> work properly!)
+            true,
+            true
     );
 
     if (n_tokens < 0) {
@@ -190,7 +229,8 @@ Java_com_offgridai_app_LlamaEngine_nativeGenerate(
     }
 
     if (n_tokens <= 0) {
-        LOGE("Tokenization failed");
+        g_last_error = "Tokenization failed";
+        LOGE("%s", g_last_error.c_str());
         return -3;
     }
     tokens.resize(n_tokens);
@@ -202,15 +242,22 @@ Java_com_offgridai_app_LlamaEngine_nativeGenerate(
         n_tokens = (int)tokens.size();
     }
 
-    // Evaluate prompt in chunks of n_batch to stay safe on low-RAM Android 4.x devices
+    // Evaluate prompt in chunks of n_batch with live progress updates
     llama_batch batch = llama_batch_init(g_state->n_batch, 0, 1);
     int n_pos = 0;
+
+    int total_chunks = (n_tokens + g_state->n_batch - 1) / g_state->n_batch;
+    int chunk_idx = 0;
 
     for (int i = 0; i < n_tokens; i += g_state->n_batch) {
         if (g_state->stop_flag.load()) {
             llama_batch_free(batch);
             return 0;
         }
+        chunk_idx++;
+        emit_status(env, callback, on_status,
+                "Reading prompt (" + std::to_string(chunk_idx) + "/" + std::to_string(total_chunks) + ")...");
+
         int chunk = n_tokens - i;
         if (chunk > g_state->n_batch) chunk = g_state->n_batch;
 
@@ -223,13 +270,17 @@ Java_com_offgridai_app_LlamaEngine_nativeGenerate(
             batch.logits[j]    = (i + j == n_tokens - 1) ? 1 : 0;
         }
 
-        if (llama_decode(g_state->ctx, batch) != 0) {
-            LOGE("llama_decode failed during prompt prefill");
+        int rc = llama_decode(g_state->ctx, batch);
+        if (rc != 0) {
+            g_last_error = "llama_decode prefill failed (code " + std::to_string(rc) + ")";
+            LOGE("%s", g_last_error.c_str());
             llama_batch_free(batch);
             return -4;
         }
         n_pos += chunk;
     }
+
+    emit_status(env, callback, on_status, "Generating...");
 
     // Sampler chain
     llama_sampler_chain_params sparams = llama_sampler_chain_default_params();
@@ -249,9 +300,6 @@ Java_com_offgridai_app_LlamaEngine_nativeGenerate(
         llama_sampler_chain_add(smpl, llama_sampler_init_temp(temperature));
         llama_sampler_chain_add(smpl, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
     }
-
-    jclass cb_class = env->GetObjectClass(callback);
-    jmethodID on_token = env->GetMethodID(cb_class, "onToken", "(Ljava/lang/String;)V");
 
     int generated = 0;
     std::string pending_utf8;
@@ -275,7 +323,6 @@ Java_com_offgridai_app_LlamaEngine_nativeGenerate(
             piece[len] = '\0';
             std::string chunk(piece, len);
 
-            // Detect ChatML end marker even if tokenizer emits it as text
             stop_check += chunk;
             if (stop_check.find("<|im_end|>") != std::string::npos ||
                 stop_check.find("<|endoftext|>") != std::string::npos) {
@@ -285,13 +332,11 @@ Java_com_offgridai_app_LlamaEngine_nativeGenerate(
                 stop_check = stop_check.substr(stop_check.size() - 32);
             }
 
-            // Emit only valid UTF-8 chunks to JNI NewStringUTF (prevents Android 4.x ART/Dalvik crashes on split multi-byte chars)
             pending_utf8 += chunk;
             size_t valid_len = pending_utf8.size();
             while (valid_len > 0) {
                 unsigned char c = (unsigned char)pending_utf8[valid_len - 1];
-                if ((c & 0x80) == 0) break; // ASCII
-                // Walk back past continuation bytes to check if final sequence is incomplete
+                if ((c & 0x80) == 0) break;
                 size_t start = valid_len - 1;
                 while (start > 0 && ((unsigned char)pending_utf8[start] & 0xC0) == 0x80) {
                     start--;
@@ -314,11 +359,13 @@ Java_com_offgridai_app_LlamaEngine_nativeGenerate(
                 if (jtok) {
                     env->CallVoidMethod(callback, on_token, jtok);
                     env->DeleteLocalRef(jtok);
+                    if (env->ExceptionCheck()) {
+                        env->ExceptionClear();
+                    }
                 }
             }
         }
 
-        // Feed next token
         batch.n_tokens = 1;
         batch.token[0]     = tok;
         batch.pos[0]       = n_pos;
@@ -326,8 +373,10 @@ Java_com_offgridai_app_LlamaEngine_nativeGenerate(
         batch.seq_id[0][0] = 0;
         batch.logits[0]    = 1;
 
-        if (llama_decode(g_state->ctx, batch) != 0) {
-            LOGE("llama_decode failed during generation");
+        int rc = llama_decode(g_state->ctx, batch);
+        if (rc != 0) {
+            g_last_error = "llama_decode step failed (code " + std::to_string(rc) + ")";
+            LOGE("%s", g_last_error.c_str());
             break;
         }
         n_pos++;

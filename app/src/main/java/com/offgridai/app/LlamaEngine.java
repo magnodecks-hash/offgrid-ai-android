@@ -8,6 +8,7 @@ public class LlamaEngine {
 
     public interface TokenCallback {
         void onToken(String token);
+        void onStatus(String status);
     }
 
     private static boolean sLibraryLoaded = false;
@@ -30,6 +31,7 @@ public class LlamaEngine {
     public native void nativeStop();
     public native boolean nativeIsLoaded();
     public native String nativeGetModelDescription();
+    public native String nativeGetLastError();
     public native int nativeGenerate(
             String prompt,
             int maxTokens,
