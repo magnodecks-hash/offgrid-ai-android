@@ -31,6 +31,10 @@
             </intent-filter>
         </activity>
 
+        <service
+            android:name=".MtgUpdateService"
+            android:exported="false" />
+
     </application>
 
 </manifest>

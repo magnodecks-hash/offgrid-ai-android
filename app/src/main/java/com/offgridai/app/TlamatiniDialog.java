@@ -129,7 +129,14 @@ public class TlamatiniDialog {
         }
 
         if (message != null && message.length() > 0) {
-            ScrollView sv = new ScrollView(ctx);
+            final int maxMsgHeight = Math.round(ctx.getResources().getDisplayMetrics().heightPixels * 0.52f);
+            ScrollView sv = new ScrollView(ctx) {
+                @Override
+                protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                    int cappedHeight = MeasureSpec.makeMeasureSpec(maxMsgHeight, MeasureSpec.AT_MOST);
+                    super.onMeasure(widthMeasureSpec, cappedHeight);
+                }
+            };
             LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             slp.bottomMargin = dp(12);

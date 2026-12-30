@@ -1,6 +1,8 @@
 package com.offgridai.app;
 
 import android.content.Context;
+import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteStatement;
@@ -20,20 +22,32 @@ import java.net.URL;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
 
+import javax.net.ssl.HttpsURLConnection;
+
 /**
- * Offline verified Magic: The Gathering Oracle Cards & Official Rulings database.
- * - Preloaded from assets/mtg.db.gz (zero internet required on first install).
- * - Optional manual one-tap online updater via Scryfall official Bulk Data API (streaming, <5 MB RAM).
- * - Strict anti-hallucination: only returns real verified records from SQLite.
+ * Offline verified Magic: The Gathering 5-Resource Database:
+ *  1. Scryfall Oracle Cards (35,000+ cards with legalities, banned & restricted formats)
+ *  2. Scryfall Official Rulings
+ *  3. Wizards of the Coast Official Comprehensive Rules & Glossary
+ *  4. Official Format Rules + Banned & Restricted Summaries
+ *  5. Curated Offline Deck-Building Guides
+ *
+ * - Preloaded from assets/mtg_db.bin (zero internet required on first install).
+ * - Opens with OPEN_READONLY | NO_LOCALIZED_COLLATORS so Android 4.0–15+ never throws
+ *   SQLiteReadOnlyDatabaseException on prebuilt SQLite files.
+ * - Optional manual online updater via Scryfall Bulk Data API (streaming, <5 MB RAM)
+ *   that preserves Comprehensive Rules, Glossary, and Deck Guides while refreshing cards,
+ *   rulings, and Format B&R lists.
  */
 public class MtgDatabase {
 
@@ -51,6 +65,8 @@ public class MtgDatabase {
         public String colorIdentity;
         public String keywords;
         public String legalities;
+        public String bannedFormats;
+        public String restrictedFormats;
         public String rarity;
         public String setCode;
 
@@ -85,6 +101,12 @@ public class MtgDatabase {
             if (legalities != null && legalities.length() > 0) {
                 sb.append("\n\nLegal: ").append(legalities.replace(",", ", "));
             }
+            if (bannedFormats != null && bannedFormats.length() > 0) {
+                sb.append("\nBanned: ").append(bannedFormats.replace(",", ", "));
+            }
+            if (restrictedFormats != null && restrictedFormats.length() > 0) {
+                sb.append("\nRestricted: ").append(restrictedFormats.replace(",", ", "));
+            }
             if (rulings != null && !rulings.isEmpty()) {
                 sb.append("\n\nOfficial Rulings (").append(rulings.size()).append("):");
                 int max = Math.min(rulings.size(), 6);
@@ -106,42 +128,152 @@ public class MtgDatabase {
         public String comment;
     }
 
+    public static class CompRule {
+        public String ruleNum;
+        public String body;
+    }
+
+    public static class GlossaryEntry {
+        public String term;
+        public String definition;
+    }
+
+    public static class FormatRule {
+        public String format;
+        public String title;
+        public String summary;
+    }
+
+    public static class DeckGuide {
+        public String id;
+        public String format;
+        public String title;
+        public String body;
+    }
+
     public static class DbStats {
         public int cardCount;
         public int rulingCount;
+        public int compRulesCount;
+        public int glossaryCount;
         public String updatedAt;
+        public String rulesEffective;
     }
 
     public interface UpdateProgress {
         void onProgress(String status);
     }
 
-    private static final String ASSET_GZ = "mtg.db.gz";
+    private static final String ASSET_BIN = "mtg_db.bin";
+    private static final String ASSET_LEGACY = "mtg.db.gz";
     private static final String DB_NAME = "mtg.db";
-    private static final String USER_AGENT = "TlamatiniAndroid/2.0 (Offline MTG Companion)";
+    private static final String PREFS_META = "tlamatini_mtg_meta";
+    private static final String KEY_EXTRACTED_VER = "extracted_version_code";
+    private static final String KEY_MANUAL_UPDATE = "manual_updated_at";
+    private static final String USER_AGENT = "TlamatiniAndroid/2.2 (Offline MTG Companion)";
+
+    private static final String CARD_SELECT_V2 =
+            "SELECT oracle_id,name,mana_cost,cmc,type_line,oracle_text,power,toughness,loyalty," +
+                    "colors,color_identity,keywords,legalities,banned_formats,restricted_formats,rarity,set_code ";
 
     private final Context context;
     private final File dbFile;
+    private final SharedPreferences metaPrefs;
     private SQLiteDatabase db;
+    private String lastError = "";
 
     public MtgDatabase(Context context) {
         this.context = context.getApplicationContext();
         this.dbFile = new File(this.context.getFilesDir(), DB_NAME);
+        this.metaPrefs = this.context.getSharedPreferences(PREFS_META, Context.MODE_PRIVATE);
+    }
+
+    public synchronized String getLastError() {
+        return lastError == null ? "" : lastError;
+    }
+
+    private int getAppVersionCode() {
+        try {
+            PackageInfo pi = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
+            return pi.versionCode;
+        } catch (Exception e) {
+            return 5;
+        }
+    }
+
+    private boolean needsBundledExtract() {
+        if (!dbFile.exists() || dbFile.length() < 65536) {
+            return true;
+        }
+        int currentVer = getAppVersionCode();
+        int extractedVer = metaPrefs.getInt(KEY_EXTRACTED_VER, 0);
+        if (extractedVer < currentVer) {
+            // If user manually updated a v2 schema DB already, keep it; otherwise upgrade from bundled asset!
+            String manualAt = metaPrefs.getString(KEY_MANUAL_UPDATE, "");
+            if (manualAt.length() == 0 || !hasV2Schema(dbFile)) {
+                return true;
+            }
+            metaPrefs.edit().putInt(KEY_EXTRACTED_VER, currentVer).apply();
+        }
+        return false;
+    }
+
+    private boolean hasV2Schema(File f) {
+        SQLiteDatabase test = null;
+        Cursor c = null;
+        try {
+            test = SQLiteDatabase.openDatabase(
+                    f.getAbsolutePath(), null,
+                    SQLiteDatabase.OPEN_READONLY | SQLiteDatabase.NO_LOCALIZED_COLLATORS);
+            c = test.rawQuery("SELECT value FROM meta WHERE key = 'schema_version'", null);
+            if (c.moveToFirst()) {
+                return "2".equals(c.getString(0));
+            }
+            return false;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            if (c != null) try { c.close(); } catch (Exception ignored) { }
+            if (test != null) try { test.close(); } catch (Exception ignored) { }
+        }
     }
 
     public synchronized boolean ensureReady() {
         if (db != null && db.isOpen()) {
             return true;
         }
-        if (!dbFile.exists() || dbFile.length() < 65536) {
+        lastError = "";
+        if (needsBundledExtract()) {
             if (!extractBundledDb()) {
                 return false;
             }
         }
+        if (openDbReadOnly()) {
+            return true;
+        }
+        // Self-heal once: delete corrupted/stale file and re-extract bundled DB
+        if (dbFile.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            dbFile.delete();
+        }
+        if (!extractBundledDb()) {
+            return false;
+        }
+        return openDbReadOnly();
+    }
+
+    private boolean openDbReadOnly() {
         try {
-            db = SQLiteDatabase.openDatabase(dbFile.getAbsolutePath(), null, SQLiteDatabase.OPEN_READONLY);
+            db = SQLiteDatabase.openDatabase(
+                    dbFile.getAbsolutePath(),
+                    null,
+                    SQLiteDatabase.OPEN_READONLY | SQLiteDatabase.NO_LOCALIZED_COLLATORS
+            );
+            lastError = "";
             return true;
         } catch (Exception e) {
+            lastError = "DB open failed: " + e.getMessage();
+            db = null;
             return false;
         }
     }
@@ -159,10 +291,17 @@ public class MtgDatabase {
 
     private boolean extractBundledDb() {
         File tmp = new File(context.getFilesDir(), "mtg_extract.tmp");
+        InputStream raw = null;
+        GZIPInputStream gis = null;
+        FileOutputStream fos = null;
         try {
-            InputStream raw = context.getAssets().open(ASSET_GZ);
-            GZIPInputStream gis = new GZIPInputStream(new BufferedInputStream(raw), 32768);
-            FileOutputStream fos = new FileOutputStream(tmp);
+            try {
+                raw = context.getAssets().open(ASSET_BIN);
+            } catch (Exception e1) {
+                raw = context.getAssets().open(ASSET_LEGACY);
+            }
+            gis = new GZIPInputStream(new BufferedInputStream(raw, 32768), 32768);
+            fos = new FileOutputStream(tmp);
             byte[] buf = new byte[65536];
             int n;
             while ((n = gis.read(buf)) != -1) {
@@ -170,13 +309,28 @@ public class MtgDatabase {
             }
             fos.flush();
             fos.close();
+            fos = null;
             gis.close();
+            gis = null;
             if (dbFile.exists()) {
                 //noinspection ResultOfMethodCallIgnored
                 dbFile.delete();
             }
-            return tmp.renameTo(dbFile);
+            if (!tmp.renameTo(dbFile)) {
+                lastError = "Could not move extracted MTG DB into place.";
+                return false;
+            }
+            metaPrefs.edit()
+                    .putInt(KEY_EXTRACTED_VER, getAppVersionCode())
+                    .remove(KEY_MANUAL_UPDATE)
+                    .apply();
+            lastError = "";
+            return true;
         } catch (Exception e) {
+            lastError = "Extract failed: " + e.getMessage();
+            if (fos != null) try { fos.close(); } catch (Exception ignored) { }
+            if (gis != null) try { gis.close(); } catch (Exception ignored) { }
+            if (raw != null) try { raw.close(); } catch (Exception ignored) { }
             if (tmp.exists()) {
                 //noinspection ResultOfMethodCallIgnored
                 tmp.delete();
@@ -188,6 +342,7 @@ public class MtgDatabase {
     public synchronized DbStats getStats() {
         DbStats stats = new DbStats();
         stats.updatedAt = "Not loaded";
+        stats.rulesEffective = "";
         if (!ensureReady()) return stats;
         Cursor c = null;
         try {
@@ -195,15 +350,23 @@ public class MtgDatabase {
             while (c.moveToNext()) {
                 String k = c.getString(0);
                 String v = c.getString(1);
-                if ("card_count".equals(k)) stats.cardCount = Integer.parseInt(v);
-                else if ("ruling_count".equals(k)) stats.rulingCount = Integer.parseInt(v);
+                if ("card_count".equals(k)) stats.cardCount = parseIntSafe(v);
+                else if ("ruling_count".equals(k)) stats.rulingCount = parseIntSafe(v);
+                else if ("comp_rules_count".equals(k)) stats.compRulesCount = parseIntSafe(v);
+                else if ("glossary_count".equals(k)) stats.glossaryCount = parseIntSafe(v);
                 else if ("updated_at".equals(k)) stats.updatedAt = v.length() >= 10 ? v.substring(0, 10) : v;
+                else if ("rules_effective".equals(k)) stats.rulesEffective = v;
             }
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            lastError = e.getMessage();
         } finally {
             if (c != null) c.close();
         }
         return stats;
+    }
+
+    private static int parseIntSafe(String v) {
+        try { return Integer.parseInt(v); } catch (Exception e) { return 0; }
     }
 
     public synchronized Card findExactByName(String name) {
@@ -212,15 +375,14 @@ public class MtgDatabase {
         Cursor c = null;
         try {
             c = db.rawQuery(
-                    "SELECT oracle_id,name,mana_cost,cmc,type_line,oracle_text,power,toughness,loyalty," +
-                            "colors,color_identity,keywords,legalities,rarity,set_code " +
-                            "FROM cards WHERE name_lower = ? OR name_lower LIKE ? LIMIT 1",
+                    CARD_SELECT_V2 + "FROM cards WHERE name_lower = ? OR name_lower LIKE ? LIMIT 1",
                     new String[]{lower, lower + " // %"}
             );
             if (c.moveToFirst()) {
                 return readCard(c);
             }
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            lastError = e.getMessage();
         } finally {
             if (c != null) c.close();
         }
@@ -231,10 +393,7 @@ public class MtgDatabase {
         List<Card> out = new ArrayList<>();
         if (!ensureReady()) return out;
 
-        StringBuilder sql = new StringBuilder(
-                "SELECT oracle_id,name,mana_cost,cmc,type_line,oracle_text,power,toughness,loyalty," +
-                        "colors,color_identity,keywords,legalities,rarity,set_code FROM cards WHERE 1=1"
-        );
+        StringBuilder sql = new StringBuilder(CARD_SELECT_V2 + "FROM cards WHERE 1=1");
         List<String> args = new ArrayList<>();
 
         String q = (query == null) ? "" : query.trim().toLowerCase(Locale.US);
@@ -255,7 +414,6 @@ public class MtgDatabase {
             if ("C".equalsIgnoreCase(colorFilter)) {
                 sql.append(" AND color_identity = ''");
             } else {
-                // Keep cards whose color identity is a subset of selected colors
                 String allowed = colorFilter.toUpperCase(Locale.US);
                 for (char col : new char[]{'W', 'U', 'B', 'R', 'G'}) {
                     if (allowed.indexOf(col) < 0) {
@@ -280,7 +438,8 @@ public class MtgDatabase {
             while (c.moveToNext()) {
                 out.add(readCard(c));
             }
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            lastError = e.getMessage();
         } finally {
             if (c != null) c.close();
         }
@@ -310,6 +469,230 @@ public class MtgDatabase {
         return list;
     }
 
+    // ==================== RESOURCES 3, 4 & 5: COMP RULES, GLOSSARY, B&R, GUIDES ====================
+
+    public synchronized List<CompRule> searchCompRules(String query, int limit) {
+        List<CompRule> out = new ArrayList<>();
+        if (!ensureReady()) return out;
+        String q = (query == null) ? "" : query.trim().toLowerCase(Locale.US);
+        Cursor c = null;
+        try {
+            if (q.length() == 0) {
+                c = db.rawQuery("SELECT rule_num, body FROM comp_rules ORDER BY rule_num ASC LIMIT " + limit, null);
+            } else {
+                String like = "%" + q + "%";
+                c = db.rawQuery(
+                        "SELECT rule_num, body FROM comp_rules WHERE rule_num = ? OR rule_num LIKE ? OR search_lower LIKE ? " +
+                                "ORDER BY CASE WHEN rule_num = ? THEN 0 WHEN rule_num LIKE ? THEN 1 ELSE 2 END, rule_num ASC LIMIT " + limit,
+                        new String[]{q, q + "%", like, q, q + "%"}
+                );
+            }
+            while (c.moveToNext()) {
+                CompRule cr = new CompRule();
+                cr.ruleNum = c.getString(0);
+                cr.body = c.getString(1);
+                out.add(cr);
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (c != null) c.close();
+        }
+        return out;
+    }
+
+    public synchronized List<GlossaryEntry> searchGlossary(String query, int limit) {
+        List<GlossaryEntry> out = new ArrayList<>();
+        if (!ensureReady()) return out;
+        String q = (query == null) ? "" : query.trim().toLowerCase(Locale.US);
+        Cursor c = null;
+        try {
+            if (q.length() == 0) {
+                c = db.rawQuery("SELECT term, definition FROM glossary ORDER BY term ASC LIMIT " + limit, null);
+            } else {
+                String like = "%" + q + "%";
+                c = db.rawQuery(
+                        "SELECT term, definition FROM glossary WHERE term_lower = ? OR term_lower LIKE ? OR LOWER(definition) LIKE ? " +
+                                "ORDER BY CASE WHEN term_lower = ? THEN 0 WHEN term_lower LIKE ? THEN 1 ELSE 2 END, term ASC LIMIT " + limit,
+                        new String[]{q, like, like, q, q + "%"}
+                );
+            }
+            while (c.moveToNext()) {
+                GlossaryEntry ge = new GlossaryEntry();
+                ge.term = c.getString(0);
+                ge.definition = c.getString(1);
+                out.add(ge);
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (c != null) c.close();
+        }
+        return out;
+    }
+
+    public synchronized List<FormatRule> listFormatRules() {
+        List<FormatRule> out = new ArrayList<>();
+        if (!ensureReady()) return out;
+        Cursor c = null;
+        try {
+            c = db.rawQuery("SELECT format, title, summary FROM format_rules ORDER BY format ASC", null);
+            while (c.moveToNext()) {
+                FormatRule fr = new FormatRule();
+                fr.format = c.getString(0);
+                fr.title = c.getString(1);
+                fr.summary = c.getString(2);
+                out.add(fr);
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (c != null) c.close();
+        }
+        return out;
+    }
+
+    public synchronized FormatRule getFormatRule(String format) {
+        if (format == null || !ensureReady()) return null;
+        Cursor c = null;
+        try {
+            c = db.rawQuery("SELECT format, title, summary FROM format_rules WHERE format = ? LIMIT 1",
+                    new String[]{format.toLowerCase(Locale.US)});
+            if (c.moveToFirst()) {
+                FormatRule fr = new FormatRule();
+                fr.format = c.getString(0);
+                fr.title = c.getString(1);
+                fr.summary = c.getString(2);
+                return fr;
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (c != null) c.close();
+        }
+        return null;
+    }
+
+    public synchronized List<DeckGuide> listDeckGuides() {
+        List<DeckGuide> out = new ArrayList<>();
+        if (!ensureReady()) return out;
+        Cursor c = null;
+        try {
+            c = db.rawQuery("SELECT id, format, title, body FROM deck_guides ORDER BY id ASC", null);
+            while (c.moveToNext()) {
+                DeckGuide dg = new DeckGuide();
+                dg.id = c.getString(0);
+                dg.format = c.getString(1);
+                dg.title = c.getString(2);
+                dg.body = c.getString(3);
+                out.add(dg);
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (c != null) c.close();
+        }
+        return out;
+    }
+
+    /**
+     * Looks up Comprehensive Rules numbers, Glossary keywords/terms, Format B&R info,
+     * or Deck-Building Guides relevant to a user's MTG chat prompt.
+     */
+    public synchronized String findRulesOrGuidesForPrompt(String prompt) {
+        if (prompt == null || !ensureReady()) return "";
+        String lower = prompt.toLowerCase(Locale.US);
+        StringBuilder sb = new StringBuilder();
+
+        // 1. Direct Comprehensive Rule number lookup (e.g. "702.19", "rule 704.5", "116.1")
+        Matcher rm = Pattern.compile("\\b(\\d{3}\\.\\d+[a-z]?)\\b").matcher(prompt);
+        int ruleHits = 0;
+        while (rm.find() && ruleHits < 2) {
+            List<CompRule> rules = searchCompRules(rm.group(1), 1);
+            if (!rules.isEmpty()) {
+                CompRule r = rules.get(0);
+                sb.append("[VERIFIED • WotC Comprehensive Rules]\nRule ")
+                        .append(r.ruleNum).append(": ").append(r.body).append("\n\n");
+                ruleHits++;
+            }
+        }
+
+        // 2. Format Banlist / Rules lookup
+        if (lower.contains("ban") || lower.contains("prohibid") || lower.contains("restricted")
+                || lower.contains("format") || lower.contains("formato")) {
+            for (String fmt : new String[]{"commander", "standard", "modern", "pioneer", "pauper", "legacy", "vintage"}) {
+                if (lower.contains(fmt) || ("commander".equals(fmt) && lower.contains("edh"))) {
+                    FormatRule fr = getFormatRule(fmt);
+                    if (fr != null) {
+                        String sum = fr.summary.length() > 600 ? fr.summary.substring(0, 600) + "…" : fr.summary;
+                        sb.append("[VERIFIED • Format Rules & Banlist]\n")
+                                .append(fr.title).append(":\n").append(sum).append("\n\n");
+                        break;
+                    }
+                }
+            }
+        }
+
+        // 3. Glossary term lookup (exact match against glossary table using 1-3 word phrases)
+        if (sb.length() == 0) {
+            String cleaned = lower.replaceAll("[^a-z0-9\\s-]", " ").trim();
+            String[] words = cleaned.split("\\s+");
+            Set<String> stop = new HashSet<>(Arrays.asList(
+                    "what", "does", "do", "how", "work", "works", "mean", "means", "in", "mtg",
+                    "magic", "the", "a", "an", "is", "are", "explain", "card", "rule", "rules",
+                    "que", "hace", "como", "funciona", "significa", "regla", "reglas", "en"
+            ));
+            Cursor c = null;
+            try {
+                int hits = 0;
+                for (int n = Math.min(3, words.length); n >= 1 && hits < 2; n--) {
+                    for (int i = 0; i + n <= words.length && hits < 2; i++) {
+                        StringBuilder ph = new StringBuilder();
+                        boolean allStop = true;
+                        for (int j = 0; j < n; j++) {
+                            if (j > 0) ph.append(' ');
+                            ph.append(words[i + j]);
+                            if (!stop.contains(words[i + j])) allStop = false;
+                        }
+                        if (allStop) continue;
+                        String term = ph.toString();
+                        if (n == 1 && term.length() < 4) continue;
+                        c = db.rawQuery("SELECT term, definition FROM glossary WHERE term_lower = ? LIMIT 1", new String[]{term});
+                        if (c.moveToFirst()) {
+                            sb.append("[VERIFIED • WotC Official Glossary]\n")
+                                    .append(c.getString(0)).append(": ").append(c.getString(1)).append("\n\n");
+                            hits++;
+                        }
+                        c.close();
+                        c = null;
+                    }
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (c != null) c.close();
+            }
+        }
+
+        // 4. Deck-building guide lookup
+        if (sb.length() == 0 && (lower.contains("build a deck") || lower.contains("deck ratio")
+                || lower.contains("how many lands") || lower.contains("cuantas tierras")
+                || lower.contains("armar un mazo") || lower.contains("construir un mazo")
+                || lower.contains("mana base") || lower.contains("commander deck"))) {
+            List<DeckGuide> guides = listDeckGuides();
+            for (DeckGuide g : guides) {
+                if ((lower.contains("commander") || lower.contains("edh")) && "commander".equals(g.format)) {
+                    sb.append("[VERIFIED • Offline Deck Guide]\n").append(g.title).append("\n").append(g.body).append("\n\n");
+                    break;
+                } else if (lower.contains("land") || lower.contains("tierras") || lower.contains("mana")) {
+                    if ("mana_base_guide".equals(g.id)) {
+                        sb.append("[VERIFIED • Offline Deck Guide]\n").append(g.title).append("\n").append(g.body).append("\n\n");
+                        break;
+                    }
+                } else if ("sixty_card_template".equals(g.id)) {
+                    sb.append("[VERIFIED • Offline Deck Guide]\n").append(g.title).append("\n").append(g.body).append("\n\n");
+                    break;
+                }
+            }
+        }
+
+        return sb.toString().trim();
+    }
+
     /**
      * Suggests REAL verified cards from the local database for deck building by format, color identity, and role.
      */
@@ -317,10 +700,7 @@ public class MtgDatabase {
         List<Card> out = new ArrayList<>();
         if (!ensureReady()) return out;
 
-        StringBuilder sql = new StringBuilder(
-                "SELECT oracle_id,name,mana_cost,cmc,type_line,oracle_text,power,toughness,loyalty," +
-                        "colors,color_identity,keywords,legalities,rarity,set_code FROM cards WHERE 1=1"
-        );
+        StringBuilder sql = new StringBuilder(CARD_SELECT_V2 + "FROM cards WHERE 1=1");
         List<String> args = new ArrayList<>();
 
         if (format != null && format.length() > 0 && !"all".equalsIgnoreCase(format)) {
@@ -370,9 +750,6 @@ public class MtgDatabase {
         return out;
     }
 
-    /**
-     * Detects whether a user's chat prompt is asking about MTG cards/rulings/decks.
-     */
     public static boolean looksLikeMtgQuery(String text) {
         if (text == null) return false;
         String lower = text.toLowerCase(Locale.US);
@@ -382,7 +759,7 @@ public class MtgDatabase {
                 "graveyard", "battlefield", "exile", "trample", "lifelink", "deathtouch",
                 "counterspell", "counter ", "tap ", "untap", "deck", "mazo", "carta ",
                 "regla ", "reglas ", "hechizo", "criatura", "encantamiento", "artefacto",
-                "cementerio", "exiliar", "[[", "card "
+                "cementerio", "exiliar", "[[", "card ", "banlist", "banned in"
         };
         for (String cue : cues) {
             if (lower.contains(cue)) return true;
@@ -390,17 +767,11 @@ public class MtgDatabase {
         return false;
     }
 
-    /**
-     * Finds verified cards mentioned inside a chat prompt using:
-     *  1) [[Card Name]] or "Card Name" explicit markers
-     *  2) N-gram phrase lookup (up to 5 words) against the indexed name_lower column
-     */
     public synchronized List<Card> findCardsInPrompt(String prompt) {
         List<Card> found = new ArrayList<>();
         if (prompt == null || !ensureReady()) return found;
         Set<String> seenIds = new HashSet<>();
 
-        // 1. Explicit [[Card]] or "Card" mentions
         Pattern quoted = Pattern.compile("\\[\\[([^\\]]{2,60})\\]\\]|\"([^\"]{2,60})\"");
         Matcher m = quoted.matcher(prompt);
         while (m.find()) {
@@ -411,7 +782,6 @@ public class MtgDatabase {
             }
         }
 
-        // 2. N-gram scan (4 down to 2 words, then single Title-Case/long words)
         String cleaned = prompt.replaceAll("[?!.;:()\\[\\]\"]", " ").trim();
         String[] rawWords = cleaned.split("\\s+");
         Set<String> stopWords = new HashSet<>(Arrays.asList(
@@ -449,12 +819,28 @@ public class MtgDatabase {
 
     /**
      * Online Scryfall Bulk Data updater (ONLY invoked when the user explicitly taps Update MTG DB).
-     * Streams gzipped JSONL line-by-line so RAM stays below ~5 MB even on 1 GB RAM devices.
+     * Runs safely on a background Service thread:
+     *  - Streams gzipped JSONL line-by-line (<5 MB RAM on 1 GB RAM devices)
+     *  - Preserves Comprehensive Rules, Glossary, and Deck Guides from the bundled DB
+     *  - Refreshes Oracle Cards, Official Rulings, and Format B&R lists
+     *  - Atomically swaps DB only after validating >= 10,000 cards were indexed
      */
     public boolean updateFromScryfallOnline(UpdateProgress cb) {
         File tmpDbFile = new File(context.getFilesDir(), "mtg_update_tmp.db");
         SQLiteDatabase tmpDb = null;
         try {
+            // Snapshot existing rules/glossary/guides before network download
+            List<CompRule> existingRules = new ArrayList<>();
+            List<GlossaryEntry> existingGlossary = new ArrayList<>();
+            List<DeckGuide> existingGuides = new ArrayList<>();
+            String existingRulesEffective = "";
+            if (ensureReady()) {
+                existingRules = loadAllCompRulesForPreserve();
+                existingGlossary = loadAllGlossaryForPreserve();
+                existingGuides = listDeckGuides();
+                existingRulesEffective = getStats().rulesEffective;
+            }
+
             notifyProgress(cb, "Connecting to Scryfall API...");
             String bulkMetaJson = fetchSmallText("https://api.scryfall.com/bulk-data");
             JSONObject root = new JSONObject(bulkMetaJson);
@@ -485,33 +871,63 @@ public class MtgDatabase {
                 tmpDbFile.delete();
             }
             tmpDb = SQLiteDatabase.openOrCreateDatabase(tmpDbFile, null);
+            tmpDb.execSQL("CREATE TABLE IF NOT EXISTS android_metadata (locale TEXT DEFAULT 'en_US')");
+            tmpDb.execSQL("DELETE FROM android_metadata");
+            tmpDb.execSQL("INSERT INTO android_metadata VALUES ('en_US')");
             tmpDb.execSQL("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
             tmpDb.execSQL("CREATE TABLE cards (" +
                     "oracle_id TEXT PRIMARY KEY, name TEXT NOT NULL, name_lower TEXT NOT NULL," +
                     "mana_cost TEXT NOT NULL, cmc REAL NOT NULL, type_line TEXT NOT NULL," +
                     "oracle_text TEXT NOT NULL, power TEXT NOT NULL, toughness TEXT NOT NULL," +
                     "loyalty TEXT NOT NULL, colors TEXT NOT NULL, color_identity TEXT NOT NULL," +
-                    "keywords TEXT NOT NULL, legalities TEXT NOT NULL, rarity TEXT NOT NULL," +
-                    "set_code TEXT NOT NULL)");
+                    "keywords TEXT NOT NULL, legalities TEXT NOT NULL, banned_formats TEXT NOT NULL," +
+                    "restricted_formats TEXT NOT NULL, rarity TEXT NOT NULL, set_code TEXT NOT NULL)");
             tmpDb.execSQL("CREATE TABLE rulings (" +
                     "id INTEGER PRIMARY KEY AUTOINCREMENT, oracle_id TEXT NOT NULL," +
                     "published_at TEXT NOT NULL, source TEXT NOT NULL, comment TEXT NOT NULL)");
+            tmpDb.execSQL("CREATE TABLE comp_rules (rule_num TEXT PRIMARY KEY, body TEXT NOT NULL, search_lower TEXT NOT NULL)");
+            tmpDb.execSQL("CREATE TABLE glossary (term TEXT PRIMARY KEY, term_lower TEXT NOT NULL, definition TEXT NOT NULL)");
+            tmpDb.execSQL("CREATE TABLE format_rules (format TEXT PRIMARY KEY, title TEXT NOT NULL, summary TEXT NOT NULL)");
+            tmpDb.execSQL("CREATE TABLE deck_guides (id TEXT PRIMARY KEY, format TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL)");
 
             notifyProgress(cb, "Downloading & indexing Oracle Cards...");
-            int cardCount = streamInsertCards(tmpDb, oracleUrl, cb);
+            Map<String, List<String>> bannedByFmt = new HashMap<>();
+            Map<String, List<String>> restrictedByFmt = new HashMap<>();
+            String[] majorFmts = new String[]{"commander", "standard", "modern", "pioneer", "pauper", "legacy", "vintage"};
+            for (String f : majorFmts) {
+                bannedByFmt.put(f, new ArrayList<String>());
+                restrictedByFmt.put(f, new ArrayList<String>());
+            }
+            int cardCount = streamInsertCards(tmpDb, oracleUrl, bannedByFmt, restrictedByFmt, cb);
+            if (cardCount < 10000) {
+                notifyProgress(cb, "Update incomplete (" + cardCount + " cards). Keeping previous DB.");
+                tmpDb.close();
+                tmpDb = null;
+                //noinspection ResultOfMethodCallIgnored
+                tmpDbFile.delete();
+                return false;
+            }
 
             notifyProgress(cb, "Downloading & indexing Official Rulings...");
             int rulingCount = streamInsertRulings(tmpDb, rulingsUrl, cb);
+
+            notifyProgress(cb, "Preserving Rules, Glossary & Banlists...");
+            writePreservedResources(tmpDb, existingRules, existingGlossary, existingGuides, bannedByFmt, restrictedByFmt);
 
             notifyProgress(cb, "Building search indexes...");
             tmpDb.execSQL("CREATE INDEX idx_cards_name_lower ON cards(name_lower)");
             tmpDb.execSQL("CREATE INDEX idx_cards_color_id ON cards(color_identity)");
             tmpDb.execSQL("CREATE INDEX idx_cards_cmc ON cards(cmc)");
             tmpDb.execSQL("CREATE INDEX idx_rulings_oracle ON rulings(oracle_id)");
+            tmpDb.execSQL("CREATE INDEX idx_glossary_lower ON glossary(term_lower)");
 
+            tmpDb.execSQL("INSERT OR REPLACE INTO meta VALUES ('schema_version', '2')");
             tmpDb.execSQL("INSERT OR REPLACE INTO meta VALUES ('updated_at', ?)", new Object[]{updatedAt});
             tmpDb.execSQL("INSERT OR REPLACE INTO meta VALUES ('card_count', ?)", new Object[]{String.valueOf(cardCount)});
             tmpDb.execSQL("INSERT OR REPLACE INTO meta VALUES ('ruling_count', ?)", new Object[]{String.valueOf(rulingCount)});
+            tmpDb.execSQL("INSERT OR REPLACE INTO meta VALUES ('comp_rules_count', ?)", new Object[]{String.valueOf(existingRules.size())});
+            tmpDb.execSQL("INSERT OR REPLACE INTO meta VALUES ('glossary_count', ?)", new Object[]{String.valueOf(existingGlossary.size())});
+            tmpDb.execSQL("INSERT OR REPLACE INTO meta VALUES ('rules_effective', ?)", new Object[]{existingRulesEffective});
             tmpDb.close();
             tmpDb = null;
 
@@ -525,12 +941,17 @@ public class MtgDatabase {
                 if (!tmpDbFile.renameTo(dbFile)) {
                     return false;
                 }
-                ensureReady();
+                metaPrefs.edit()
+                        .putInt(KEY_EXTRACTED_VER, getAppVersionCode())
+                        .putString(KEY_MANUAL_UPDATE, updatedAt)
+                        .apply();
+                openDbReadOnly();
             }
             notifyProgress(cb, "Updated: " + cardCount + " cards, " + rulingCount + " rulings.");
             return true;
         } catch (Exception e) {
-            notifyProgress(cb, "Update error: " + e.getMessage());
+            lastError = "Update error: " + e.getMessage();
+            notifyProgress(cb, lastError);
             if (tmpDb != null) {
                 try { tmpDb.close(); } catch (Exception ignored) { }
             }
@@ -542,12 +963,130 @@ public class MtgDatabase {
         }
     }
 
-    private int streamInsertCards(SQLiteDatabase target, String urlStr, UpdateProgress cb) throws Exception {
+    private synchronized List<CompRule> loadAllCompRulesForPreserve() {
+        List<CompRule> out = new ArrayList<>();
+        if (db == null || !db.isOpen()) return out;
+        Cursor c = null;
+        try {
+            c = db.rawQuery("SELECT rule_num, body FROM comp_rules", null);
+            while (c.moveToNext()) {
+                CompRule cr = new CompRule();
+                cr.ruleNum = c.getString(0);
+                cr.body = c.getString(1);
+                out.add(cr);
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (c != null) c.close();
+        }
+        return out;
+    }
+
+    private synchronized List<GlossaryEntry> loadAllGlossaryForPreserve() {
+        List<GlossaryEntry> out = new ArrayList<>();
+        if (db == null || !db.isOpen()) return out;
+        Cursor c = null;
+        try {
+            c = db.rawQuery("SELECT term, definition FROM glossary", null);
+            while (c.moveToNext()) {
+                GlossaryEntry ge = new GlossaryEntry();
+                ge.term = c.getString(0);
+                ge.definition = c.getString(1);
+                out.add(ge);
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (c != null) c.close();
+        }
+        return out;
+    }
+
+    private void writePreservedResources(
+            SQLiteDatabase target,
+            List<CompRule> rules,
+            List<GlossaryEntry> glossary,
+            List<DeckGuide> guides,
+            Map<String, List<String>> bannedByFmt,
+            Map<String, List<String>> restrictedByFmt) {
+        target.beginTransaction();
+        try {
+            SQLiteStatement sRule = target.compileStatement("INSERT OR REPLACE INTO comp_rules (rule_num, body, search_lower) VALUES (?,?,?)");
+            for (CompRule r : rules) {
+                sRule.clearBindings();
+                sRule.bindString(1, r.ruleNum);
+                sRule.bindString(2, r.body);
+                sRule.bindString(3, (r.ruleNum + " " + r.body).toLowerCase(Locale.US));
+                sRule.executeInsert();
+            }
+            sRule.close();
+
+            SQLiteStatement sGlos = target.compileStatement("INSERT OR REPLACE INTO glossary (term, term_lower, definition) VALUES (?,?,?)");
+            for (GlossaryEntry g : glossary) {
+                sGlos.clearBindings();
+                sGlos.bindString(1, g.term);
+                sGlos.bindString(2, g.term.toLowerCase(Locale.US));
+                sGlos.bindString(3, g.definition);
+                sGlos.executeInsert();
+            }
+            sGlos.close();
+
+            SQLiteStatement sGuide = target.compileStatement("INSERT OR REPLACE INTO deck_guides (id, format, title, body) VALUES (?,?,?,?)");
+            for (DeckGuide dg : guides) {
+                sGuide.clearBindings();
+                sGuide.bindString(1, dg.id);
+                sGuide.bindString(2, dg.format);
+                sGuide.bindString(3, dg.title);
+                sGuide.bindString(4, dg.body);
+                sGuide.executeInsert();
+            }
+            sGuide.close();
+
+            String[][] fmtMeta = new String[][]{
+                    {"commander", "Commander (EDH)", "100-card singleton (1 Commander + 99), 40 life, color identity rule."},
+                    {"standard", "Standard", "60-card deck + 15 sideboard, max 4 copies, 20 life."},
+                    {"modern", "Modern", "60-card deck + 15 sideboard, max 4 copies, 20 life."},
+                    {"pioneer", "Pioneer", "60-card deck + 15 sideboard, max 4 copies, 20 life."},
+                    {"pauper", "Pauper", "60-card deck + 15 sideboard, Commons only, 20 life."},
+                    {"legacy", "Legacy", "60-card deck + 15 sideboard, Eternal format, 20 life."},
+                    {"vintage", "Vintage", "60-card deck + 15 sideboard, Eternal with Restricted list, 20 life."}
+            };
+            SQLiteStatement sFmt = target.compileStatement("INSERT OR REPLACE INTO format_rules (format, title, summary) VALUES (?,?,?)");
+            for (String[] fm : fmtMeta) {
+                List<String> bList = bannedByFmt.get(fm[0]);
+                List<String> rList = restrictedByFmt.get(fm[0]);
+                if (bList != null) Collections.sort(bList);
+                if (rList != null) Collections.sort(rList);
+                StringBuilder sb = new StringBuilder(fm[2]);
+                sb.append("\n\nBanned Cards (").append(bList == null ? 0 : bList.size()).append("):\n");
+                sb.append(bList == null || bList.isEmpty() ? "None" : joinStringList(bList, ", "));
+                if (rList != null && !rList.isEmpty()) {
+                    sb.append("\n\nRestricted Cards (").append(rList.size()).append(" — max 1 copy):\n");
+                    sb.append(joinStringList(rList, ", "));
+                }
+                sFmt.clearBindings();
+                sFmt.bindString(1, fm[0]);
+                sFmt.bindString(2, fm[1]);
+                sFmt.bindString(3, sb.toString());
+                sFmt.executeInsert();
+            }
+            sFmt.close();
+            target.setTransactionSuccessful();
+        } finally {
+            target.endTransaction();
+        }
+    }
+
+    private int streamInsertCards(
+            SQLiteDatabase target,
+            String urlStr,
+            Map<String, List<String>> bannedByFmt,
+            Map<String, List<String>> restrictedByFmt,
+            UpdateProgress cb) throws Exception {
         HttpURLConnection conn = openConnection(urlStr);
         InputStream in = wrapGzipIfNeeded(conn.getInputStream());
         BufferedReader reader = new BufferedReader(new InputStreamReader(in, "UTF-8"), 32768);
         SQLiteStatement stmt = target.compileStatement(
-                "INSERT OR REPLACE INTO cards VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+                "INSERT OR REPLACE INTO cards VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
         );
 
         int count = 0;
@@ -604,7 +1143,21 @@ public class MtgDatabase {
                 String colors = joinSortedArray(card.optJSONArray("colors"), "");
                 String colorId = joinSortedArray(card.optJSONArray("color_identity"), "");
                 String keywords = joinArray(card.optJSONArray("keywords"), ",");
-                String legalities = extractLegalFormats(card.optJSONObject("legalities"));
+                JSONObject legObj = card.optJSONObject("legalities");
+                String legalities = extractFormatsByStatus(legObj, true, false, false);
+                String banned = extractFormatsByStatus(legObj, false, true, false);
+                String restricted = extractFormatsByStatus(legObj, false, false, true);
+
+                if (legObj != null) {
+                    for (Map.Entry<String, List<String>> e : bannedByFmt.entrySet()) {
+                        String st = legObj.optString(e.getKey(), "");
+                        if ("banned".equals(st)) e.getValue().add(name);
+                        else if ("restricted".equals(st)) {
+                            List<String> rl = restrictedByFmt.get(e.getKey());
+                            if (rl != null) rl.add(name);
+                        }
+                    }
+                }
 
                 stmt.clearBindings();
                 stmt.bindString(1, oracleId);
@@ -621,8 +1174,10 @@ public class MtgDatabase {
                 stmt.bindString(12, colorId);
                 stmt.bindString(13, keywords);
                 stmt.bindString(14, legalities);
-                stmt.bindString(15, card.optString("rarity", ""));
-                stmt.bindString(16, card.optString("set", "").toUpperCase(Locale.US));
+                stmt.bindString(15, banned);
+                stmt.bindString(16, restricted);
+                stmt.bindString(17, card.optString("rarity", ""));
+                stmt.bindString(18, card.optString("set", "").toUpperCase(Locale.US));
                 stmt.executeInsert();
 
                 count++;
@@ -687,6 +1242,9 @@ public class MtgDatabase {
 
     private static HttpURLConnection openConnection(String urlStr) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        if (conn instanceof HttpsURLConnection) {
+            Tls12SocketFactory.applyIfNeeded((HttpsURLConnection) conn);
+        }
         conn.setRequestProperty("User-Agent", USER_AGENT);
         conn.setRequestProperty("Accept", "application/json");
         conn.setConnectTimeout(30000);
@@ -729,6 +1287,10 @@ public class MtgDatabase {
             items.add(arr.optString(i, ""));
         }
         Collections.sort(items);
+        return joinStringList(items, sep);
+    }
+
+    private static String joinStringList(List<String> items, String sep) {
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < items.size(); i++) {
             if (i > 0) sb.append(sep);
@@ -747,24 +1309,19 @@ public class MtgDatabase {
         return sb.toString();
     }
 
-    private static String extractLegalFormats(JSONObject leg) {
+    private static String extractFormatsByStatus(JSONObject leg, boolean wantLegal, boolean wantBanned, boolean wantRestricted) {
         if (leg == null) return "";
         List<String> formats = new ArrayList<>();
         java.util.Iterator<String> it = leg.keys();
         while (it.hasNext()) {
             String k = it.next();
             String v = leg.optString(k, "");
-            if ("legal".equals(v) || "restricted".equals(v)) {
-                formats.add(k);
-            }
+            if (wantLegal && ("legal".equals(v) || "restricted".equals(v))) formats.add(k);
+            else if (wantBanned && "banned".equals(v)) formats.add(k);
+            else if (wantRestricted && "restricted".equals(v)) formats.add(k);
         }
         Collections.sort(formats);
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < formats.size(); i++) {
-            if (i > 0) sb.append(',');
-            sb.append(formats.get(i));
-        }
-        return sb.toString();
+        return joinStringList(formats, ",");
     }
 
     private static Card readCard(Cursor c) {
@@ -782,8 +1339,10 @@ public class MtgDatabase {
         card.colorIdentity = c.getString(10);
         card.keywords = c.getString(11);
         card.legalities = c.getString(12);
-        card.rarity = c.getString(13);
-        card.setCode = c.getString(14);
+        card.bannedFormats = c.getString(13);
+        card.restrictedFormats = c.getString(14);
+        card.rarity = c.getString(15);
+        card.setCode = c.getString(16);
         return card;
     }
 

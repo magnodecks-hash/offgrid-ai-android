@@ -202,7 +202,8 @@ Java_com_offgridai_app_LlamaEngine_nativeGenerate(
     std::string prompt(prompt_c);
     env->ReleaseStringUTFChars(prompt_j, prompt_c);
 
-    // Tokenize prompt
+    // Tokenize prompt: avoid injecting a stray BOS token when prompt already uses ChatML <|im_start|>
+    const bool add_bos = (prompt.rfind("<|im_start|>", 0) != 0);
     const int n_prompt_max = (int)prompt.size() + 64;
     std::vector<llama_token> tokens(n_prompt_max);
     int n_tokens = llama_tokenize(
@@ -211,7 +212,7 @@ Java_com_offgridai_app_LlamaEngine_nativeGenerate(
             (int32_t)prompt.size(),
             tokens.data(),
             (int32_t)tokens.size(),
-            true,
+            add_bos,
             true
     );
 
@@ -223,7 +224,7 @@ Java_com_offgridai_app_LlamaEngine_nativeGenerate(
                 (int32_t)prompt.size(),
                 tokens.data(),
                 (int32_t)tokens.size(),
-                true,
+                add_bos,
                 true
         );
     }
@@ -235,10 +236,33 @@ Java_com_offgridai_app_LlamaEngine_nativeGenerate(
     }
     tokens.resize(n_tokens);
 
-    // Trim oldest prompt tokens if prompt exceeds context window
+    // Trim oldest middle conversation tokens while preserving the system prompt prefix
     const int max_prompt_tokens = g_state->n_ctx - 64;
-    if ((int)tokens.size() > max_prompt_tokens && max_prompt_tokens > 32) {
-        tokens.erase(tokens.begin(), tokens.begin() + (tokens.size() - max_prompt_tokens));
+    if ((int)tokens.size() > max_prompt_tokens && max_prompt_tokens > 48) {
+        int keep_prefix = 0;
+        size_t sys_end = prompt.find("<|im_end|>\n");
+        if (sys_end != std::string::npos) {
+            std::string sys_part = prompt.substr(0, sys_end + 11);
+            std::vector<llama_token> sys_toks(sys_part.size() + 16);
+            int n_sys = llama_tokenize(
+                    g_state->vocab,
+                    sys_part.c_str(),
+                    (int32_t)sys_part.size(),
+                    sys_toks.data(),
+                    (int32_t)sys_toks.size(),
+                    add_bos,
+                    true
+            );
+            if (n_sys > 0 && n_sys < max_prompt_tokens - 32) {
+                keep_prefix = n_sys;
+            }
+        }
+        int excess = (int)tokens.size() - max_prompt_tokens;
+        if (keep_prefix > 0 && keep_prefix + excess < (int)tokens.size()) {
+            tokens.erase(tokens.begin() + keep_prefix, tokens.begin() + keep_prefix + excess);
+        } else {
+            tokens.erase(tokens.begin(), tokens.begin() + excess);
+        }
         n_tokens = (int)tokens.size();
     }
 
@@ -282,7 +306,7 @@ Java_com_offgridai_app_LlamaEngine_nativeGenerate(
 
     emit_status(env, callback, on_status, "Generating...");
 
-    // Sampler chain
+    // Natural conversation sampler chain (penalties -> top_k -> min_p -> top_p -> temp -> dist)
     llama_sampler_chain_params sparams = llama_sampler_chain_default_params();
     llama_sampler * smpl = llama_sampler_chain_init(sparams);
     if (repeat_penalty > 1.0f) {
@@ -291,6 +315,7 @@ Java_com_offgridai_app_LlamaEngine_nativeGenerate(
     if (top_k > 0) {
         llama_sampler_chain_add(smpl, llama_sampler_init_top_k(top_k));
     }
+    llama_sampler_chain_add(smpl, llama_sampler_init_min_p(0.05f, 1));
     if (top_p > 0.0f && top_p < 1.0f) {
         llama_sampler_chain_add(smpl, llama_sampler_init_top_p(top_p, 1));
     }
@@ -323,13 +348,20 @@ Java_com_offgridai_app_LlamaEngine_nativeGenerate(
             piece[len] = '\0';
             std::string chunk(piece, len);
 
+            // Stop immediately if model emits ChatML turn delimiters without leaking them into UI
             stop_check += chunk;
             if (stop_check.find("<|im_end|>") != std::string::npos ||
+                stop_check.find("<|im_start|>") != std::string::npos ||
                 stop_check.find("<|endoftext|>") != std::string::npos) {
                 break;
             }
             if (stop_check.size() > 32) {
                 stop_check = stop_check.substr(stop_check.size() - 32);
+            }
+
+            // Also skip stray control-tag pieces cleanly
+            if (chunk == "<|im_end|>" || chunk == "<|im_start|>" || chunk == "<|endoftext|>") {
+                break;
             }
 
             pending_utf8 += chunk;

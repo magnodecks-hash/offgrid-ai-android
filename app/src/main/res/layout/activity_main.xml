@@ -375,7 +375,8 @@
                         android:layout_height="36dp"
                         android:layout_marginRight="6dp"
                         android:layout_weight="1"
-                        android:background="@drawable/bg_input" />
+                        android:background="@drawable/bg_input"
+                        android:popupBackground="@color/bg_card" />
 
                     <Spinner
                         android:id="@+id/spMtgColor"
@@ -383,7 +384,23 @@
                         android:layout_height="36dp"
                         android:layout_marginRight="6dp"
                         android:layout_weight="1"
-                        android:background="@drawable/bg_input" />
+                        android:background="@drawable/bg_input"
+                        android:popupBackground="@color/bg_card" />
+
+                    <Button
+                        android:id="@+id/btnMtgResources"
+                        android:layout_width="wrap_content"
+                        android:layout_height="36dp"
+                        android:layout_marginRight="6dp"
+                        android:background="@drawable/bg_chip_gold"
+                        android:minWidth="0dp"
+                        android:paddingLeft="9dp"
+                        android:paddingRight="9dp"
+                        android:text="Rules"
+                        android:textAllCaps="false"
+                        android:textColor="@color/accent_gold"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
 
                     <Button
                         android:id="@+id/btnMtgUpdateQuick"
@@ -391,9 +408,9 @@
                         android:layout_height="36dp"
                         android:background="@drawable/bg_chip_jade"
                         android:minWidth="0dp"
-                        android:paddingLeft="10dp"
-                        android:paddingRight="10dp"
-                        android:text="Update DB"
+                        android:paddingLeft="9dp"
+                        android:paddingRight="9dp"
+                        android:text="Update"
                         android:textAllCaps="false"
                         android:textColor="@color/accent_green"
                         android:textSize="11sp"
@@ -530,6 +547,20 @@
                             android:paddingLeft="10dp"
                             android:paddingRight="10dp"
                             android:text="Suggest"
+                            android:textAllCaps="false"
+                            android:textColor="@color/accent_gold"
+                            android:textSize="11sp" />
+
+                        <Button
+                            android:id="@+id/btnDeckGuides"
+                            android:layout_width="wrap_content"
+                            android:layout_height="34dp"
+                            android:layout_marginRight="6dp"
+                            android:background="@drawable/bg_chip_gold"
+                            android:minWidth="0dp"
+                            android:paddingLeft="10dp"
+                            android:paddingRight="10dp"
+                            android:text="Guides"
                             android:textAllCaps="false"
                             android:textColor="@color/accent_gold"
                             android:textSize="11sp" />
@@ -1210,7 +1241,8 @@
                             android:layout_height="38dp"
                             android:layout_marginTop="4dp"
                             android:layout_marginBottom="12dp"
-                            android:background="@drawable/bg_input" />
+                            android:background="@drawable/bg_input"
+                            android:popupBackground="@color/bg_card" />
 
                         <TextView
                             android:id="@+id/tvTextSizeLabel"

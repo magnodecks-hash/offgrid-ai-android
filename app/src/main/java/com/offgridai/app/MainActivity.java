@@ -71,6 +71,7 @@ public class MainActivity extends AppCompatActivity {
     private static final String KEY_CTX = "ctx_size";
     private static final String KEY_TEXT_SIZE = "text_size_sp";
     private static final String KEY_ACTIVE_DECK = "active_deck_id";
+    private static final String KEY_EXTRACTED_MODEL_VER = "extracted_model_ver";
 
     private static final String BUNDLED_MODEL_ASSET = "model.gguf";
     private static final int REQ_PICK_GGUF = 2001;
@@ -91,6 +92,7 @@ public class MainActivity extends AppCompatActivity {
     private LlamaEngine engine;
     private SecurityManager sec;
     private AppDatabase appDb;
+    private MtgUpdateManager updateManager;
     private MtgDatabase mtgDb;
 
     // Top-level containers
@@ -129,7 +131,7 @@ public class MainActivity extends AppCompatActivity {
 
     // MTG Tab
     private EditText etMtgSearch;
-    private Button btnMtgClearSearch, btnMtgUpdateQuick;
+    private Button btnMtgClearSearch, btnMtgResources, btnMtgUpdateQuick;
     private Spinner spMtgFormat, spMtgColor;
     private TextView tvMtgStatus;
     private ListView lvMtgResults;
@@ -137,7 +139,7 @@ public class MainActivity extends AppCompatActivity {
     private MtgCardAdapter mtgCardAdapter;
 
     // Decks Tab
-    private Button btnSelectDeck, btnNewDeck, btnDeckAddCard, btnDeckSuggest, btnDeckAnalyzeAi;
+    private Button btnSelectDeck, btnNewDeck, btnDeckAddCard, btnDeckSuggest, btnDeckGuides, btnDeckAnalyzeAi;
     private Button btnDeckImport, btnDeckCopy, btnDeckDelete;
     private TextView tvDeckSummary, tvDeckCurve;
     private ListView lvDeckCards;
@@ -173,7 +175,6 @@ public class MainActivity extends AppCompatActivity {
     // Engine & runtime state
     private volatile boolean isGenerating = false;
     private volatile boolean isModelLoading = false;
-    private volatile boolean isMtgUpdating = false;
     private boolean postUnlockInitialized = false;
 
     private String systemPrompt;
@@ -181,8 +182,8 @@ public class MainActivity extends AppCompatActivity {
     private String activeModelPath = "";
     private String activeModelName = "SmolLM2-360M";
     private int maxTokens = 220;
-    private float temperature = 0.7f;
-    private int ctxSize = 512;
+    private float temperature = 0.65f;
+    private int ctxSize = 768;
     private float textSizeSp = 14f;
 
     @Override
@@ -197,13 +198,14 @@ public class MainActivity extends AppCompatActivity {
         activeModelPath = prefs.getString(KEY_MODEL_PATH, "");
         activeModelName = prefs.getString(KEY_MODEL_NAME, "SmolLM2-360M");
         maxTokens = prefs.getInt(KEY_MAX_TOKENS, 220);
-        temperature = prefs.getFloat(KEY_TEMP, 0.7f);
-        ctxSize = prefs.getInt(KEY_CTX, 512);
+        temperature = prefs.getFloat(KEY_TEMP, 0.65f);
+        ctxSize = prefs.getInt(KEY_CTX, 768);
         textSizeSp = prefs.getFloat(KEY_TEXT_SIZE, 14f);
 
         engine = new LlamaEngine();
         sec = new SecurityManager(this, engine);
-        mtgDb = new MtgDatabase(this);
+        updateManager = MtgUpdateManager.getInstance(this);
+        mtgDb = updateManager.getDatabase();
 
         bindViews();
         wireEvents();
@@ -220,6 +222,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        attachMtgUpdateListener();
         showLockIfNeeded();
     }
 
@@ -311,6 +314,7 @@ public class MainActivity extends AppCompatActivity {
         btnMtgClearSearch = findViewById(R.id.btnMtgClearSearch);
         spMtgFormat = findViewById(R.id.spMtgFormat);
         spMtgColor = findViewById(R.id.spMtgColor);
+        btnMtgResources = findViewById(R.id.btnMtgResources);
         btnMtgUpdateQuick = findViewById(R.id.btnMtgUpdateQuick);
         tvMtgStatus = findViewById(R.id.tvMtgStatus);
         lvMtgResults = findViewById(R.id.lvMtgResults);
@@ -321,6 +325,7 @@ public class MainActivity extends AppCompatActivity {
         tvDeckCurve = findViewById(R.id.tvDeckCurve);
         btnDeckAddCard = findViewById(R.id.btnDeckAddCard);
         btnDeckSuggest = findViewById(R.id.btnDeckSuggest);
+        btnDeckGuides = findViewById(R.id.btnDeckGuides);
         btnDeckAnalyzeAi = findViewById(R.id.btnDeckAnalyzeAi);
         btnDeckImport = findViewById(R.id.btnDeckImport);
         btnDeckCopy = findViewById(R.id.btnDeckCopy);
@@ -419,9 +424,9 @@ public class MainActivity extends AppCompatActivity {
         lvDeckCards.setAdapter(deckCardAdapter);
 
         String[] formats = new String[]{"All", "commander", "standard", "modern", "pioneer", "pauper", "legacy", "vintage"};
-        spMtgFormat.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, formats));
+        spMtgFormat.setAdapter(makeDarkSpinnerAdapter(formats));
         String[] colors = new String[]{"ALL", "W", "U", "B", "R", "G", "C", "WU", "UB", "BR", "RG", "GW", "WB", "UR", "BG", "RW", "GU"};
-        spMtgColor.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, colors));
+        spMtgColor.setAdapter(makeDarkSpinnerAdapter(colors));
     }
 
     private void wireEvents() {
@@ -510,6 +515,7 @@ public class MainActivity extends AppCompatActivity {
         };
         spMtgFormat.setOnItemSelectedListener(mtgFilterListener);
         spMtgColor.setOnItemSelectedListener(mtgFilterListener);
+        btnMtgResources.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { showMtgResourcesMenu(); } });
         btnMtgUpdateQuick.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { confirmAndRunMtgUpdate(); } });
         lvMtgResults.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             @Override
@@ -523,6 +529,7 @@ public class MainActivity extends AppCompatActivity {
         btnNewDeck.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { showCreateDeckDialog(); } });
         btnDeckAddCard.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { showQuickAddCardToDeckDialog(); } });
         btnDeckSuggest.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { showDeckSuggestDialog(); } });
+        btnDeckGuides.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { showDeckGuidesDialog(); } });
         btnDeckAnalyzeAi.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { analyzeDeckWithAi(); } });
         btnDeckImport.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { showImportDecklistDialog(); } });
         btnDeckCopy.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { copyCurrentDecklist(); } });
@@ -579,8 +586,8 @@ public class MainActivity extends AppCompatActivity {
         btnTokLong.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { setMaxTokensPreset(450); } });
 
         btnTempFocused.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { setTempPreset(0.3f); } });
-        btnTempBalanced.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { setTempPreset(0.7f); } });
-        btnTempCreative.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { setTempPreset(1.1f); } });
+        btnTempBalanced.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { setTempPreset(0.65f); } });
+        btnTempCreative.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { setTempPreset(1.0f); } });
 
         btnToggleRam.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { toggleAiRam(); } });
         btnImportGguf.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { pickFile(REQ_PICK_GGUF); } });
@@ -745,11 +752,13 @@ public class MainActivity extends AppCompatActivity {
         btnStop.setText(i18n.t("Stop", "Parar"));
 
         etMtgSearch.setHint(i18n.t("Search MTG card or text...", "Buscar carta MTG o texto..."));
-        btnMtgUpdateQuick.setText(i18n.t("Update DB", "Actualizar"));
+        btnMtgResources.setText(i18n.t("Rules", "Reglas"));
+        btnMtgUpdateQuick.setText(i18n.t("Update", "Actualizar"));
 
         btnNewDeck.setText(i18n.t("+ Deck", "+ Mazo"));
         btnDeckAddCard.setText(i18n.t("+ Add Card", "+ Carta"));
         btnDeckSuggest.setText(i18n.t("Suggest", "Sugerir"));
+        btnDeckGuides.setText(i18n.t("Guides", "Guías"));
         btnDeckAnalyzeAi.setText(i18n.t("Ask AI", "Analizar IA"));
         btnDeckImport.setText(i18n.t("Import", "Importar"));
         btnDeckCopy.setText(i18n.t("Copy", "Copiar"));
@@ -787,8 +796,8 @@ public class MainActivity extends AppCompatActivity {
 
         tvLblTemp.setText(i18n.t("Creativity (Temp)", "Creatividad (Temp)"));
         tvHelpTemp.setText(i18n.t(
-                "Low (0.3) = focused & serious. Balanced (0.7) = natural chat. High (1.1) = wild & creative stories.",
-                "Baja (0.3) = serio y directo. Balanceada (0.7) = natural. Alta (1.1) = historias creativas y libres."
+                "Low (0.3) = focused & serious. Balanced (0.65) = natural chat. High (1.0) = wild & creative stories.",
+                "Baja (0.3) = serio y directo. Normal (0.65) = conversación natural. Alta (1.0) = historias creativas y libres."
         ));
         btnTempFocused.setText(i18n.t("Focused", "Serio"));
         btnTempBalanced.setText(i18n.t("Balanced", "Normal"));
@@ -796,12 +805,12 @@ public class MainActivity extends AppCompatActivity {
 
         tvLblCtx.setText(i18n.t("Short-Term Memory (Context)", "Memoria a Corto Plazo (Contexto)"));
         tvHelpCtx.setText(i18n.t(
-                "How much of the current chat the AI holds in RAM at once. Keep at 512 on 1 GB RAM phones to avoid crashes.",
-                "Cuánto del chat actual guarda la IA en RAM a la vez. Déjalo en 512 en equipos de 1 GB RAM para evitar cierres."
+                "How much of the current chat the AI holds in RAM at once. Keep at 512–768 on 1 GB RAM phones to avoid crashes.",
+                "Cuánto del chat actual guarda la IA en RAM a la vez. Déjalo en 512–768 en equipos de 1 GB RAM para evitar cierres."
         ));
         btnSaveAiSettings.setText(i18n.t("Save AI Settings", "Guardar Ajustes de IA"));
 
-        tvSecMtgTitle.setText(i18n.t("MTG Offline Database", "Base de Datos MTG Offline"));
+        tvSecMtgTitle.setText(i18n.t("MTG Offline Database (5 Resources)", "Base de Datos MTG Offline (5 Recursos)"));
         btnSettingsMtgUpdate.setText(i18n.t("Update MTG Database (Online)", "Actualizar Base MTG (Internet)"));
 
         tvSecPinTitle.setText(i18n.t("Security, Display & Backup", "Seguridad, Pantalla y Respaldo"));
@@ -821,7 +830,7 @@ public class MainActivity extends AppCompatActivity {
                 i18n.t("15 minutes", "15 minutos"),
                 i18n.t("Never", "Nunca")
         };
-        spAutoLock.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, lockLabels));
+        spAutoLock.setAdapter(makeDarkSpinnerAdapter(lockLabels));
         long cur = sec.getAutoLockMs();
         int idx = (cur == SecurityManager.AUTOLOCK_IMMEDIATE) ? 0
                 : (cur == SecurityManager.AUTOLOCK_1_MIN) ? 1
@@ -870,6 +879,14 @@ public class MainActivity extends AppCompatActivity {
 
     // ==================== AI MODEL & RAM CONTROL ====================
 
+    private int getCurrentVersionCode() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionCode;
+        } catch (Exception e) {
+            return 5;
+        }
+    }
+
     private void loadAiModelInternal() {
         if (!LlamaEngine.isNativeLibraryAvailable()) {
             setStatus(i18n.t("● Native AI lib missing", "● Falta biblioteca nativa IA"));
@@ -908,31 +925,51 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private File resolveModelFile() {
-        if (activeModelPath != null && activeModelPath.length() > 0) {
+        // Respect user-imported custom .gguf model if present
+        if (activeModelPath != null && activeModelPath.endsWith("imported_model.gguf")) {
             File f = new File(activeModelPath);
             if (f.exists() && f.length() > 1024 * 1024) return f;
         }
         File outFile = new File(getFilesDir(), BUNDLED_MODEL_ASSET);
-        if (outFile.exists() && outFile.length() > 1024 * 1024) {
+        int curVer = getCurrentVersionCode();
+        int extractedVer = prefs.getInt(KEY_EXTRACTED_MODEL_VER, 0);
+        if (outFile.exists() && outFile.length() > 1024 * 1024 && extractedVer >= curVer) {
             activeModelName = "SmolLM2-360M";
             return outFile;
         }
+        File tmpFile = new File(getFilesDir(), "model_extract.tmp");
         try {
             InputStream in = getAssets().open(BUNDLED_MODEL_ASSET);
-            setStatus(i18n.t("● First launch: extracting AI model...", "● Primer inicio: extrayendo IA..."));
-            OutputStream out = new FileOutputStream(outFile);
+            setStatus(i18n.t("● Extracting offline AI model...", "● Extrayendo modelo IA offline..."));
+            OutputStream out = new FileOutputStream(tmpFile);
             byte[] buf = new byte[65536];
             int n;
             while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
             out.flush();
             out.close();
             in.close();
-            activeModelName = "SmolLM2-360M";
-            return outFile;
-        } catch (Exception e) {
             if (outFile.exists()) {
                 //noinspection ResultOfMethodCallIgnored
                 outFile.delete();
+            }
+            if (!tmpFile.renameTo(outFile)) {
+                return outFile.exists() ? outFile : null;
+            }
+            activeModelName = "SmolLM2-360M";
+            activeModelPath = outFile.getAbsolutePath();
+            prefs.edit()
+                    .putInt(KEY_EXTRACTED_MODEL_VER, curVer)
+                    .putString(KEY_MODEL_PATH, activeModelPath)
+                    .putString(KEY_MODEL_NAME, activeModelName)
+                    .apply();
+            return outFile;
+        } catch (Exception e) {
+            if (tmpFile.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                tmpFile.delete();
+            }
+            if (outFile.exists() && outFile.length() > 1024 * 1024) {
+                return outFile;
             }
             return null;
         }
@@ -1151,64 +1188,19 @@ public class MainActivity extends AppCompatActivity {
         ChatMessage userMsg = new ChatMessage(ChatMessage.ROLE_USER, userText);
         userMsg.id = appDb.addMessage(currentChatId, ChatMessage.ROLE_USER, userText);
         messages.add(userMsg);
-        chatAdapter.notifyDataSetChanged();
-        scrollToBottom();
 
-        // Check verified offline Scryfall MTG database FIRST!
-        final List<MtgDatabase.Card> matchedCards = mtgDb.findCardsInPrompt(userText);
-        final boolean isMtgAsk = MtgDatabase.looksLikeMtgQuery(userText);
-
-        if (isMtgAsk && matchedCards.isEmpty()) {
-            String notFound = i18n.mtgNotFoundMessage();
-            ChatMessage replyMsg = new ChatMessage(ChatMessage.ROLE_ASSISTANT, notFound);
-            replyMsg.id = appDb.addMessage(currentChatId, ChatMessage.ROLE_ASSISTANT, notFound);
-            messages.add(replyMsg);
-            chatAdapter.notifyDataSetChanged();
-            scrollToBottom();
-            return;
-        }
-
-        final StringBuilder verifiedHeader = new StringBuilder();
-        final StringBuilder verifiedContextForAi = new StringBuilder();
-        if (!matchedCards.isEmpty()) {
-            for (MtgDatabase.Card card : matchedCards) {
-                List<MtgDatabase.Ruling> rulings = mtgDb.getRulings(card.oracleId);
-                verifiedHeader.append(card.formatCardSummary(rulings)).append("\n\n");
-                verifiedContextForAi.append("CARD: ").append(card.name)
-                        .append(" | Mana: ").append(card.manaCost)
-                        .append(" | Type: ").append(card.typeLine)
-                        .append(" | Text: ").append(card.oracleText);
-                if (!rulings.isEmpty()) {
-                    verifiedContextForAi.append(" | Ruling: ").append(rulings.get(0).comment);
-                }
-                verifiedContextForAi.append("\n");
-            }
-        }
-
-        if (!engine.nativeIsLoaded()) {
-            String outText = verifiedHeader.length() > 0
-                    ? verifiedHeader.toString().trim()
-                    : i18n.t(
-                            "AI model is unloaded to save RAM. Go to Settings → Reload AI Model to chat.",
-                            "El modelo IA está descargado para ahorrar RAM. Ve a Ajustes → Recargar Modelo IA para chatear."
-                    );
-            ChatMessage replyMsg = new ChatMessage(ChatMessage.ROLE_ASSISTANT, outText);
-            replyMsg.id = appDb.addMessage(currentChatId, ChatMessage.ROLE_ASSISTANT, outText);
-            messages.add(replyMsg);
-            chatAdapter.notifyDataSetChanged();
-            scrollToBottom();
-            return;
-        }
-
-        final String prefixText = verifiedHeader.length() > 0 ? verifiedHeader.toString() + "———\n" : "";
-        final String thinkingPlaceholder = prefixText + i18n.t("Reading prompt…", "Leyendo mensaje…");
-        final ChatMessage assistantMsg = new ChatMessage(ChatMessage.ROLE_ASSISTANT, thinkingPlaceholder);
-        assistantMsg.id = appDb.addMessage(currentChatId, ChatMessage.ROLE_ASSISTANT, prefixText);
+        final ChatMessage assistantMsg = new ChatMessage(
+                ChatMessage.ROLE_ASSISTANT,
+                i18n.t("Thinking offline…", "Pensando sin conexión…")
+        );
+        assistantMsg.id = appDb.addMessage(currentChatId, ChatMessage.ROLE_ASSISTANT, "");
         messages.add(assistantMsg);
         chatAdapter.notifyDataSetChanged();
         scrollToBottom();
 
-        final String fullPrompt = buildChatMlPrompt(verifiedContextForAi.toString());
+        // Snapshot message history cleanly before entering worker thread
+        final List<ChatMessage> historySnapshot = new ArrayList<>(messages);
+
         isGenerating = true;
         updateSendControls();
         setStatus(i18n.t("● Thinking offline...", "● Pensando sin conexión..."));
@@ -1216,6 +1208,90 @@ public class MainActivity extends AppCompatActivity {
         new Thread(new Runnable() {
             @Override
             public void run() {
+                // 1. Check ALL 5 offline verified MTG resources off the main UI thread
+                List<MtgDatabase.Card> matchedCards = mtgDb.findCardsInPrompt(userText);
+                String rulesOrGuideHit = mtgDb.findRulesOrGuidesForPrompt(userText);
+                boolean isMtgAsk = MtgDatabase.looksLikeMtgQuery(userText);
+
+                if (isMtgAsk && matchedCards.isEmpty() && rulesOrGuideHit.length() == 0) {
+                    final String notFound = i18n.mtgNotFoundMessage();
+                    appDb.updateMessage(assistantMsg.id, notFound);
+                    isGenerating = false;
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            assistantMsg.text = notFound;
+                            chatAdapter.notifyDataSetChanged();
+                            scrollToBottom();
+                            updateSendControls();
+                        }
+                    });
+                    setStatus(i18n.t("● Offline • Verified MTG check", "● Offline • Revisión MTG"));
+                    return;
+                }
+
+                StringBuilder verifiedHeader = new StringBuilder();
+                StringBuilder verifiedContextForAi = new StringBuilder();
+                if (!matchedCards.isEmpty()) {
+                    for (MtgDatabase.Card card : matchedCards) {
+                        List<MtgDatabase.Ruling> rulings = mtgDb.getRulings(card.oracleId);
+                        verifiedHeader.append(card.formatCardSummary(rulings)).append("\n\n");
+                        verifiedContextForAi.append("CARD: ").append(card.name)
+                                .append(" | Mana: ").append(card.manaCost)
+                                .append(" | Type: ").append(card.typeLine)
+                                .append(" | Text: ").append(card.oracleText);
+                        if (card.bannedFormats != null && card.bannedFormats.length() > 0) {
+                            verifiedContextForAi.append(" | Banned: ").append(card.bannedFormats);
+                        }
+                        if (!rulings.isEmpty()) {
+                            verifiedContextForAi.append(" | Ruling: ").append(rulings.get(0).comment);
+                        }
+                        verifiedContextForAi.append("\n");
+                    }
+                }
+                if (rulesOrGuideHit.length() > 0) {
+                    verifiedHeader.append(rulesOrGuideHit).append("\n\n");
+                    String compactRule = rulesOrGuideHit.length() > 450
+                            ? rulesOrGuideHit.substring(0, 450)
+                            : rulesOrGuideHit;
+                    verifiedContextForAi.append(compactRule).append("\n");
+                }
+
+                if (!engine.nativeIsLoaded()) {
+                    final String outText = verifiedHeader.length() > 0
+                            ? verifiedHeader.toString().trim()
+                            : i18n.t(
+                                    "AI model is unloaded to save RAM. Go to Settings → Reload AI Model to chat.",
+                                    "El modelo IA está descargado para ahorrar RAM. Ve a Ajustes → Recargar Modelo IA para chatear."
+                            );
+                    appDb.updateMessage(assistantMsg.id, outText);
+                    isGenerating = false;
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            assistantMsg.text = outText;
+                            chatAdapter.notifyDataSetChanged();
+                            scrollToBottom();
+                            updateSendControls();
+                        }
+                    });
+                    setStatus(i18n.t("● RAM Freed • MTG Ready", "● RAM Libre • MTG Lista"));
+                    return;
+                }
+
+                final String prefixText = verifiedHeader.length() > 0 ? verifiedHeader.toString() + "———\n" : "";
+                if (prefixText.length() > 0) {
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            assistantMsg.text = prefixText + i18n.t("Reading prompt…", "Leyendo mensaje…");
+                            chatAdapter.notifyDataSetChanged();
+                            scrollToBottom();
+                        }
+                    });
+                }
+
+                final String fullPrompt = buildChatMlPrompt(historySnapshot, verifiedContextForAi.toString());
                 final StringBuilder reply = new StringBuilder(prefixText);
                 final boolean[] gotFirstToken = new boolean[]{false};
                 final long startMs = System.currentTimeMillis();
@@ -1227,9 +1303,9 @@ public class MainActivity extends AppCompatActivity {
                             fullPrompt,
                             maxTokens,
                             temperature,
-                            0.9f,
+                            0.92f,
                             40,
-                            1.12f,
+                            1.08f,
                             new LlamaEngine.TokenCallback() {
                                 @Override
                                 public void onToken(String token) {
@@ -1301,7 +1377,7 @@ public class MainActivity extends AppCompatActivity {
         }).start();
     }
 
-    private String buildChatMlPrompt(String verifiedMtgContext) {
+    private String buildChatMlPrompt(List<ChatMessage> history, String verifiedMtgContext) {
         StringBuilder sb = new StringBuilder();
         sb.append("<|im_start|>system\n");
         String baseSys = (systemPrompt != null && systemPrompt.trim().length() > 0)
@@ -1315,27 +1391,36 @@ public class MainActivity extends AppCompatActivity {
 
         List<AppDatabase.MemoryNote> mems = appDb.listMemories();
         if (!mems.isEmpty()) {
-            sb.append("\nMemory:");
-            int maxMem = Math.min(mems.size(), 4);
+            sb.append("\nUser Memory:");
+            int maxMem = Math.min(mems.size(), 5);
             for (int i = 0; i < maxMem; i++) {
                 sb.append(" ").append(mems.get(i).note).append(".");
             }
         }
 
         if (verifiedMtgContext != null && verifiedMtgContext.length() > 0) {
-            sb.append("\nMTG DB:\n").append(verifiedMtgContext);
+            sb.append("\nVerified Offline MTG Context:\n").append(verifiedMtgContext);
         }
         sb.append("<|im_end|>\n");
 
-        int startIdx = Math.max(0, messages.size() - 4);
-        for (int i = startIdx; i < messages.size() - 1; i++) {
-            ChatMessage m = messages.get(i);
-            String txt = m.text;
+        // Keep up to 6 recent turns cleanly (excluding the trailing assistant placeholder)
+        int endExclusive = Math.max(0, history.size() - 1);
+        int startIdx = Math.max(0, endExclusive - 6);
+        for (int i = startIdx; i < endExclusive; i++) {
+            ChatMessage m = history.get(i);
+            String txt = m.text == null ? "" : m.text.trim();
             if (m.role == ChatMessage.ROLE_ASSISTANT &&
                     (txt.startsWith("Tlamatini Ready") || txt.startsWith("Tlamatini Listo"))) {
                 continue;
             }
-            if (txt.length() > 220) txt = txt.substring(0, 220);
+            // Strip bulky verified-card preambles from older assistant turns so natural chat context fits
+            if (m.role == ChatMessage.ROLE_ASSISTANT) {
+                int sep = txt.indexOf("———\n");
+                if (sep >= 0 && sep + 4 < txt.length()) {
+                    txt = txt.substring(sep + 4).trim();
+                }
+            }
+            if (txt.length() > 400) txt = txt.substring(0, 400);
             if (m.role == ChatMessage.ROLE_USER) {
                 sb.append("<|im_start|>user\n").append(txt).append("<|im_end|>\n");
             } else if (txt.length() > 0) {
@@ -1346,7 +1431,7 @@ public class MainActivity extends AppCompatActivity {
         return sb.toString();
     }
 
-    // ==================== MTG TAB (LIVE SEARCH-AS-YOU-TYPE) ====================
+    // ==================== MTG TAB (LIVE SEARCH + 5 OFFLINE RESOURCES + BACKGROUND UPDATER) ====================
 
     private void scheduleMtgSearch() {
         if (pendingMtgSearch != null) uiHandler.removeCallbacks(pendingMtgSearch);
@@ -1361,10 +1446,29 @@ public class MainActivity extends AppCompatActivity {
 
     private void refreshMtgInfoLabels() {
         if (mtgDb == null) return;
+        if (updateManager != null && updateManager.isUpdating()) {
+            String st = updateManager.getLastStatus();
+            if (st != null && st.length() > 0) {
+                tvSettingsMtgInfo.setText(st);
+                tvMtgStatus.setText(st);
+            }
+            return;
+        }
+        if (!postUnlockInitialized && !mtgDb.isReady()) {
+            String loading = i18n.t("Preparing offline MTG database…", "Preparando base de datos MTG offline…");
+            tvSettingsMtgInfo.setText(loading);
+            return;
+        }
         MtgDatabase.DbStats st = mtgDb.getStats();
+        String err = mtgDb.getLastError();
+        if (st.cardCount == 0 && err.length() > 0) {
+            tvSettingsMtgInfo.setText(err);
+            tvMtgStatus.setText(err);
+            return;
+        }
         String info = i18n.t(
-                st.cardCount + " cards • " + st.rulingCount + " rulings (Updated: " + st.updatedAt + ")",
-                st.cardCount + " cartas • " + st.rulingCount + " reglas (Act.: " + st.updatedAt + ")"
+                st.cardCount + " cards • " + st.rulingCount + " rulings • " + st.compRulesCount + " rules (Updated: " + st.updatedAt + ")",
+                st.cardCount + " cartas • " + st.rulingCount + " fallos • " + st.compRulesCount + " reglas (Act.: " + st.updatedAt + ")"
         );
         tvSettingsMtgInfo.setText(info);
         if (tvMtgStatus.getText().length() == 0) tvMtgStatus.setText(info);
@@ -1379,25 +1483,209 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public void run() {
                 final List<MtgDatabase.Card> found = mtgDb.searchCards(query, fmt, col, 60);
+                final MtgDatabase.DbStats st = mtgDb.getStats();
+                final String err = mtgDb.getLastError();
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
                         mtgResults.clear();
                         mtgResults.addAll(found);
                         mtgCardAdapter.notifyDataSetChanged();
-                        if (found.isEmpty() && query.length() > 0) {
+                        if (st.cardCount == 0 && err.length() > 0) {
+                            tvMtgStatus.setText(err);
+                        } else if (found.isEmpty() && query.length() > 0) {
                             tvMtgStatus.setText(i18n.mtgNotFoundMessage());
                         } else {
-                            MtgDatabase.DbStats st = mtgDb.getStats();
                             tvMtgStatus.setText(i18n.t(
-                                    "Showing " + found.size() + " of " + st.cardCount + " verified cards",
-                                    "Mostrando " + found.size() + " de " + st.cardCount + " cartas verificadas"
+                                    "Showing " + found.size() + " of " + st.cardCount + " verified cards • " + st.compRulesCount + " comp rules",
+                                    "Mostrando " + found.size() + " de " + st.cardCount + " cartas verificadas • " + st.compRulesCount + " reglas"
                             ));
                         }
                     }
                 });
             }
         }).start();
+    }
+
+    private void showMtgResourcesMenu() {
+        String[] opts = new String[]{
+                i18n.t("1. WotC Comprehensive Rules (Search)", "1. Reglas Completas de WotC (Buscar)"),
+                i18n.t("2. Official MTG Glossary (Keywords)", "2. Glosario Oficial MTG (Palabras Clave)"),
+                i18n.t("3. Format Rules & Banlists (B&R)", "3. Formatos y Listas de Prohibidas (B&R)"),
+                i18n.t("4. Offline Deck-Building Guides", "4. Guías Offline para Armar Mazos")
+        };
+        new TlamatiniDialog(this)
+                .setTitle(i18n.t("Offline MTG Resources", "Recursos MTG Offline"))
+                .setItems(opts, new TlamatiniDialog.OnItemClick() {
+                    @Override
+                    public void onItemClick(Dialog d, int which) {
+                        if (which == 0) showCompRulesSearchDialog();
+                        else if (which == 1) showGlossarySearchDialog();
+                        else if (which == 2) showFormatRulesDialog();
+                        else if (which == 3) showDeckGuidesDialog();
+                    }
+                })
+                .setNegative(i18n.t("Close", "Cerrar"), null)
+                .show();
+    }
+
+    private void showCompRulesSearchDialog() {
+        final EditText input = makeDarkEditText(
+                i18n.t("Rule number (e.g. 702.19) or keyword (e.g. priority)...", "Número (ej. 702.19) o término (ej. priority)..."), "");
+        new TlamatiniDialog(this)
+                .setTitle(i18n.t("WotC Comprehensive Rules", "Reglas Completas de WotC"))
+                .setView(input)
+                .setNegative(i18n.t("Cancel", "Cancelar"), null)
+                .setPositive(i18n.t("Search", "Buscar"), new TlamatiniDialog.OnClick() {
+                    @Override
+                    public void onClick(Dialog d) {
+                        final String q = input.getText().toString().trim();
+                        final List<MtgDatabase.CompRule> hits = mtgDb.searchCompRules(q, 30);
+                        if (hits.isEmpty()) {
+                            toast(i18n.t("No matching rules found.", "No se encontraron reglas."));
+                            return;
+                        }
+                        String[] labels = new String[hits.size()];
+                        for (int i = 0; i < hits.size(); i++) {
+                            String b = hits.get(i).body;
+                            if (b.length() > 75) b = b.substring(0, 75) + "…";
+                            labels[i] = hits.get(i).ruleNum + " — " + b;
+                        }
+                        new TlamatiniDialog(MainActivity.this)
+                                .setTitle(i18n.t("Comprehensive Rules (" + hits.size() + ")", "Reglas Completas (" + hits.size() + ")"))
+                                .setItems(labels, new TlamatiniDialog.OnItemClick() {
+                                    @Override
+                                    public void onItemClick(Dialog d2, int idx) {
+                                        final MtgDatabase.CompRule r = hits.get(idx);
+                                        final String full = "Rule " + r.ruleNum + "\n\n" + r.body;
+                                        new TlamatiniDialog(MainActivity.this)
+                                                .setTitle("Rule " + r.ruleNum)
+                                                .setMessage(r.body)
+                                                .setNeutral(i18n.t("Copy", "Copiar"), new TlamatiniDialog.OnClick() {
+                                                    @Override
+                                                    public void onClick(Dialog d3) {
+                                                        copyToClipboard(full);
+                                                        toast(i18n.t("Rule copied!", "¡Regla copiada!"));
+                                                    }
+                                                })
+                                                .setPositive("OK", null)
+                                                .show();
+                                    }
+                                })
+                                .setNegative(i18n.t("Close", "Cerrar"), null)
+                                .show();
+                    }
+                })
+                .show();
+    }
+
+    private void showGlossarySearchDialog() {
+        final EditText input = makeDarkEditText(
+                i18n.t("Term (e.g. Trample, Stack, Commander Tax)...", "Término (ej. Trample, Stack, Deathtouch)..."), "");
+        new TlamatiniDialog(this)
+                .setTitle(i18n.t("Official MTG Glossary", "Glosario Oficial MTG"))
+                .setView(input)
+                .setNegative(i18n.t("Cancel", "Cancelar"), null)
+                .setPositive(i18n.t("Search", "Buscar"), new TlamatiniDialog.OnClick() {
+                    @Override
+                    public void onClick(Dialog d) {
+                        final String q = input.getText().toString().trim();
+                        final List<MtgDatabase.GlossaryEntry> hits = mtgDb.searchGlossary(q, 35);
+                        if (hits.isEmpty()) {
+                            toast(i18n.t("No glossary terms found.", "No se encontraron términos."));
+                            return;
+                        }
+                        String[] labels = new String[hits.size()];
+                        for (int i = 0; i < hits.size(); i++) labels[i] = hits.get(i).term;
+                        new TlamatiniDialog(MainActivity.this)
+                                .setTitle(i18n.t("Glossary (" + hits.size() + ")", "Glosario (" + hits.size() + ")"))
+                                .setItems(labels, new TlamatiniDialog.OnItemClick() {
+                                    @Override
+                                    public void onItemClick(Dialog d2, int idx) {
+                                        final MtgDatabase.GlossaryEntry ge = hits.get(idx);
+                                        new TlamatiniDialog(MainActivity.this)
+                                                .setTitle(ge.term)
+                                                .setMessage(ge.definition)
+                                                .setNeutral(i18n.t("Copy", "Copiar"), new TlamatiniDialog.OnClick() {
+                                                    @Override
+                                                    public void onClick(Dialog d3) {
+                                                        copyToClipboard(ge.term + ": " + ge.definition);
+                                                        toast(i18n.t("Copied!", "¡Copiado!"));
+                                                    }
+                                                })
+                                                .setPositive("OK", null)
+                                                .show();
+                                    }
+                                })
+                                .setNegative(i18n.t("Close", "Cerrar"), null)
+                                .show();
+                    }
+                })
+                .show();
+    }
+
+    private void showFormatRulesDialog() {
+        final List<MtgDatabase.FormatRule> list = mtgDb.listFormatRules();
+        if (list.isEmpty()) {
+            toast(i18n.t("Format rules not loaded yet.", "Reglas de formato aún no cargadas."));
+            return;
+        }
+        String[] labels = new String[list.size()];
+        for (int i = 0; i < list.size(); i++) labels[i] = list.get(i).title;
+        new TlamatiniDialog(this)
+                .setTitle(i18n.t("Format Rules & Banlists", "Formatos y Listas Prohibidas"))
+                .setItems(labels, new TlamatiniDialog.OnItemClick() {
+                    @Override
+                    public void onItemClick(Dialog d, int idx) {
+                        final MtgDatabase.FormatRule fr = list.get(idx);
+                        new TlamatiniDialog(MainActivity.this)
+                                .setTitle(fr.title)
+                                .setMessage(fr.summary)
+                                .setNeutral(i18n.t("Copy", "Copiar"), new TlamatiniDialog.OnClick() {
+                                    @Override
+                                    public void onClick(Dialog d2) {
+                                        copyToClipboard(fr.title + "\n\n" + fr.summary);
+                                        toast(i18n.t("Format rules copied!", "¡Reglas copiadas!"));
+                                    }
+                                })
+                                .setPositive("OK", null)
+                                .show();
+                    }
+                })
+                .setNegative(i18n.t("Close", "Cerrar"), null)
+                .show();
+    }
+
+    private void showDeckGuidesDialog() {
+        final List<MtgDatabase.DeckGuide> guides = mtgDb.listDeckGuides();
+        if (guides.isEmpty()) {
+            toast(i18n.t("Deck guides not loaded yet.", "Guías de mazo aún no cargadas."));
+            return;
+        }
+        String[] labels = new String[guides.size()];
+        for (int i = 0; i < guides.size(); i++) labels[i] = guides.get(i).title;
+        new TlamatiniDialog(this)
+                .setTitle(i18n.t("Offline Deck-Building Guides", "Guías Offline de Mazos"))
+                .setItems(labels, new TlamatiniDialog.OnItemClick() {
+                    @Override
+                    public void onItemClick(Dialog d, int idx) {
+                        final MtgDatabase.DeckGuide g = guides.get(idx);
+                        new TlamatiniDialog(MainActivity.this)
+                                .setTitle(g.title)
+                                .setMessage(g.body)
+                                .setNeutral(i18n.t("Copy", "Copiar"), new TlamatiniDialog.OnClick() {
+                                    @Override
+                                    public void onClick(Dialog d2) {
+                                        copyToClipboard(g.title + "\n\n" + g.body);
+                                        toast(i18n.t("Guide copied!", "¡Guía copiada!"));
+                                    }
+                                })
+                                .setPositive("OK", null)
+                                .show();
+                    }
+                })
+                .setNegative(i18n.t("Close", "Cerrar"), null)
+                .show();
     }
 
     private void showMtgCardDialog(final MtgDatabase.Card card) {
@@ -1435,16 +1723,42 @@ public class MainActivity extends AppCompatActivity {
                 .show();
     }
 
+    private void attachMtgUpdateListener() {
+        if (updateManager == null) return;
+        updateManager.setListener(new MtgUpdateManager.Listener() {
+            @Override
+            public void onUpdateProgress(String status) {
+                if (isFinishing()) return;
+                tvStatus.setText("● MTG: " + status);
+                tvMtgStatus.setText(status);
+                tvSettingsMtgInfo.setText(status);
+            }
+
+            @Override
+            public void onUpdateFinished(boolean success, String finalStatus) {
+                if (isFinishing()) return;
+                refreshMtgInfoLabels();
+                runMtgSearch();
+                refreshDeckView();
+                MtgDatabase.DbStats st = mtgDb.getStats();
+                setStatus("● Offline • " + activeModelName + " • MTG (" + st.cardCount + ")");
+                toast(success
+                        ? i18n.t("MTG Database updated!", "¡Base MTG actualizada!")
+                        : i18n.t("MTG update could not finish. Previous database kept safely.", "La actualización MTG no pudo terminar. Tu base anterior sigue intacta."));
+            }
+        });
+    }
+
     private void confirmAndRunMtgUpdate() {
-        if (isMtgUpdating) {
-            toast(i18n.t("Update already running...", "Actualización en curso..."));
+        if (updateManager.isUpdating()) {
+            toast(i18n.t("Update already running in background…", "Actualización en curso en segundo plano…"));
             return;
         }
         new TlamatiniDialog(this)
                 .setTitle(i18n.t("Update MTG Database?", "¿Actualizar Base MTG?"))
                 .setMessage(i18n.t(
-                        "Connects to Scryfall official API now to download the latest Oracle Cards & Rulings (~30 MB). Takes 1–3 minutes.",
-                        "Se conectará a la API oficial de Scryfall para descargar las últimas cartas y reglas (~30 MB). Toma 1–3 minutos."
+                        "Connects to Scryfall official API now to download the latest Oracle Cards, Rulings & Banlists (~30 MB). Takes 1–3 minutes.\n\nSafe to switch apps or exit — the update continues cleanly in the background without error.",
+                        "Se conectará a la API oficial de Scryfall para descargar las últimas cartas, reglas y listas prohibidas (~30 MB). Toma 1–3 minutos.\n\nPuedes salir de la app sin problema: la actualización continúa en segundo plano sin errores."
                 ))
                 .setNegative(i18n.t("Cancel", "Cancelar"), null)
                 .setPositive(i18n.t("Update Now", "Actualizar"), new TlamatiniDialog.OnClick() {
@@ -1457,36 +1771,10 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void runOnlineMtgUpdate() {
-        isMtgUpdating = true;
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                boolean ok = mtgDb.updateFromScryfallOnline(new MtgDatabase.UpdateProgress() {
-                    @Override
-                    public void onProgress(final String status) {
-                        runOnUiThread(new Runnable() {
-                            @Override
-                            public void run() {
-                                tvStatus.setText("● MTG: " + status);
-                                tvMtgStatus.setText(status);
-                                tvSettingsMtgInfo.setText(status);
-                            }
-                        });
-                    }
-                });
-                isMtgUpdating = false;
-                runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        refreshMtgInfoLabels();
-                        runMtgSearch();
-                        toast(ok
-                                ? i18n.t("MTG Database updated!", "¡Base MTG actualizada!")
-                                : i18n.t("MTG update failed. Check Wi-Fi.", "Error al actualizar MTG. Revisa tu Wi-Fi."));
-                    }
-                });
-            }
-        }).start();
+        attachMtgUpdateListener();
+        if (!updateManager.startUpdate()) {
+            toast(i18n.t("Update already running…", "Actualización en curso…"));
+        }
     }
 
     // ==================== DECK BUILDER (WITH STATS, MANA CURVE, QUICK ADD & AI ANALYZE) ====================
@@ -1575,7 +1863,7 @@ public class MainActivity extends AppCompatActivity {
 
         final Spinner spFmt = new Spinner(this);
         final String[] fmts = new String[]{"commander", "standard", "modern", "pioneer", "pauper", "legacy", "vintage"};
-        spFmt.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, fmts));
+        spFmt.setAdapter(makeDarkSpinnerAdapter(fmts));
         spFmt.setBackgroundResource(R.drawable.bg_input);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(40));
@@ -1929,7 +2217,7 @@ public class MainActivity extends AppCompatActivity {
                 i18n.t("Red (Mountain)", "Rojo"),
                 i18n.t("Green (Forest)", "Verde")
         };
-        sp.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, cols));
+        sp.setAdapter(makeDarkSpinnerAdapter(cols));
         sp.setSelection(playerColors[idx]);
         sp.setBackgroundResource(R.drawable.bg_input);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
@@ -1989,8 +2277,8 @@ public class MainActivity extends AppCompatActivity {
         btnTokLong.setBackgroundResource(maxTokens > 300 ? R.drawable.bg_chip_jade : R.drawable.bg_chip);
 
         btnTempFocused.setBackgroundResource(temperature <= 0.45f ? R.drawable.bg_chip_gold : R.drawable.bg_chip);
-        btnTempBalanced.setBackgroundResource(temperature > 0.45f && temperature <= 0.9f ? R.drawable.bg_chip_gold : R.drawable.bg_chip);
-        btnTempCreative.setBackgroundResource(temperature > 0.9f ? R.drawable.bg_chip_gold : R.drawable.bg_chip);
+        btnTempBalanced.setBackgroundResource(temperature > 0.45f && temperature <= 0.85f ? R.drawable.bg_chip_gold : R.drawable.bg_chip);
+        btnTempCreative.setBackgroundResource(temperature > 0.85f ? R.drawable.bg_chip_gold : R.drawable.bg_chip);
     }
 
     private void refreshSettingsFields() {
@@ -2201,6 +2489,12 @@ public class MainActivity extends AppCompatActivity {
 
     // ==================== HELPERS ====================
 
+    private ArrayAdapter<String> makeDarkSpinnerAdapter(String[] items) {
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, R.layout.item_spinner_selected, items);
+        adapter.setDropDownViewResource(R.layout.item_spinner_dropdown);
+        return adapter;
+    }
+
     private EditText makeDarkEditText(String hint, String initial) {
         EditText et = new EditText(this);
         et.setHint(hint);
@@ -2262,12 +2556,16 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (updateManager != null) {
+            updateManager.setListener(null);
+        }
         if (isFinishing()) {
             if (engine != null) {
                 engine.nativeStop();
                 engine.nativeUnload();
             }
-            if (mtgDb != null) mtgDb.close();
+            // Note: Do NOT close mtgDb here — MtgUpdateManager owns the singleton so background
+            // MTG updates keep running safely even if the user exits the app mid-update!
             if (appDb != null) appDb.close();
         }
     }
