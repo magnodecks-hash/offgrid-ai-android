@@ -1,10 +1,10 @@
 package com.offgridai.app;
 
-import android.app.AlertDialog;
+import android.app.ActivityManager;
+import android.app.Dialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
-import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.database.Cursor;
@@ -12,13 +12,16 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.OpenableColumns;
+import android.text.Editable;
 import android.text.InputType;
+import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
-import android.view.KeyEvent;
 import android.view.View;
-import android.view.inputmethod.EditorInfo;
+import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
@@ -48,22 +51,25 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Tlamatini v2.0 — Offline AI + Verified Scryfall MTG Companion + Deck Builder + Life Counter.
- * Runs on Android 4.0+ (minSdk 14, native engine API 16+) through Android 15+ (targetSdk 34).
- * Tuned specifically to stay crash-safe on 1 GB RAM devices.
+ * Tlamatini v2.1 — Unified Obsidian/Jade/Aztec-Gold Offline AI + Verified Scryfall MTG Companion.
+ * - Custom dark dialogs everywhere (zero stock Android AlertDialogs)
+ * - WhatsApp/ChatGPT-style Chats list with 1-tap delete, pin, rename, search, & smart Back button
+ * - Preloaded Scryfall MTG DB + live search-as-you-type + Deck Builder with stats/mana curve
+ * - Tabletop Life Counter with Keep Screen Awake & player mana-color themes
+ * - Plain-language Settings with Reset to Original + Extra Instructions + Easy Presets
  */
 public class MainActivity extends AppCompatActivity {
 
     private static final String PREFS = "tlamatini_prefs";
     private static final String KEY_LANG = "lang";
     private static final String KEY_SYS_PROMPT = "sys_prompt";
+    private static final String KEY_EXTRA_PROMPT = "extra_prompt";
     private static final String KEY_MODEL_PATH = "model_path";
     private static final String KEY_MODEL_NAME = "model_name";
     private static final String KEY_MAX_TOKENS = "max_tokens";
     private static final String KEY_TEMP = "temperature";
     private static final String KEY_CTX = "ctx_size";
     private static final String KEY_TEXT_SIZE = "text_size_sp";
-    private static final String KEY_ACTIVE_CHAT = "active_chat_id";
     private static final String KEY_ACTIVE_DECK = "active_deck_id";
 
     private static final String BUNDLED_MODEL_ASSET = "model.gguf";
@@ -78,6 +84,8 @@ public class MainActivity extends AppCompatActivity {
 
     private final I18n i18n = new I18n();
     private final Random random = new Random();
+    private final Handler uiHandler = new Handler(Looper.getMainLooper());
+    private Runnable pendingMtgSearch;
 
     private SharedPreferences prefs;
     private LlamaEngine engine;
@@ -86,70 +94,78 @@ public class MainActivity extends AppCompatActivity {
     private MtgDatabase mtgDb;
 
     // Top-level containers
-    private View layoutMainApp;
-    private View layoutLockOverlay;
-    private TextView tvLockSubtitle;
+    private View layoutMainApp, layoutLockOverlay;
+    private TextView tvLockSubtitle, tvLockError;
     private EditText etLockInput;
-    private TextView tvLockError;
-    private Button btnUnlock;
-    private Button btnLockLang;
+    private Button btnUnlock, btnLockLang;
 
     // Header
     private TextView tvStatus;
-    private Button btnLockHeader;
-    private Button btnLangToggle;
+    private Button btnLockHeader, btnLangToggle;
 
-    // Tabs
+    // Tabs & bottom indicators
     private View tabChats, tabMtg, tabDecks, tabLife, tabSettings;
+    private View indChats, indMtg, indDecks, indLife, indSettings;
     private Button navChats, navMtg, navDecks, navLife, navSettings;
     private int currentTab = TAB_CHATS;
 
-    // Chat views
-    private Button btnChatList, btnNewChat, btnMemory;
-    private ListView listView;
-    private Button chipExplainCard, chipDeckIdeas, chipTranslate, chipFreeRam;
-    private Button btnPasteChat, btnSend, btnStop;
-    private EditText etPrompt;
+    // Chats List (1A) & Open Conversation (1B)
+    private View viewChatsList, viewChatThread;
+    private EditText etChatSearch;
+    private Button btnMemoryFromList, btnNewChatHome;
+    private TextView tvChatsHint;
+    private ListView lvChatsList;
+    private final List<AppDatabase.ChatThread> chatThreads = new ArrayList<>();
+    private ChatListAdapter chatListAdapter;
 
+    private Button btnBackToChats, btnMemoryInChat, btnSend, btnStop;
+    private TextView tvActiveChatTitle;
+    private ListView listView;
+    private EditText etPrompt;
     private final List<ChatMessage> messages = new ArrayList<>();
     private ChatAdapter chatAdapter;
     private long currentChatId = -1;
+    private boolean inConversation = false;
 
-    // MTG views
+    // MTG Tab
     private EditText etMtgSearch;
-    private Button btnPasteMtg, btnMtgSearch, btnMtgUpdateQuick;
+    private Button btnMtgClearSearch, btnMtgUpdateQuick;
     private Spinner spMtgFormat, spMtgColor;
     private TextView tvMtgStatus;
     private ListView lvMtgResults;
     private final List<MtgDatabase.Card> mtgResults = new ArrayList<>();
-    private ArrayAdapter<String> mtgListAdapter;
-    private final List<String> mtgDisplayList = new ArrayList<>();
+    private MtgCardAdapter mtgCardAdapter;
 
-    // Deck views
-    private Button btnSelectDeck, btnNewDeck, btnDeckSuggest, btnDeckImport, btnDeckCopy, btnDeckDelete;
-    private TextView tvDeckSummary;
+    // Decks Tab
+    private Button btnSelectDeck, btnNewDeck, btnDeckAddCard, btnDeckSuggest, btnDeckAnalyzeAi;
+    private Button btnDeckImport, btnDeckCopy, btnDeckDelete;
+    private TextView tvDeckSummary, tvDeckCurve;
     private ListView lvDeckCards;
     private long currentDeckId = -1;
     private final List<AppDatabase.DeckEntry> currentDeckCards = new ArrayList<>();
-    private ArrayAdapter<String> deckListAdapter;
-    private final List<String> deckDisplayList = new ArrayList<>();
+    private DeckCardAdapter deckCardAdapter;
 
-    // Life counter views & state
-    private Button btnLifePlayers, btnLifeStart, btnLifeReset, btnCoin, btnD6, btnD20;
+    // Life Counter Tab
+    private Button btnLifePlayers, btnLifeStart, btnLifeAwake, btnLifeReset, btnCoin, btnD6, btnD20;
     private TextView tvDiceResult;
     private LinearLayout containerPlayers;
     private int lifePlayerCount = 2;
     private int lifeStartAmount = 40;
+    private boolean lifeKeepAwake = false;
     private final int[] playerLife = new int[]{40, 40, 40, 40};
     private final int[] playerCmdr = new int[]{0, 0, 0, 0};
     private final int[] playerPoison = new int[]{0, 0, 0, 0};
+    private final String[] playerNames = new String[]{"Player 1", "Player 2", "Player 3", "Player 4"};
+    private final int[] playerColors = new int[]{0, 0, 0, 0}; // 0=Obsidian,1=W,2=U,3=B,4=R,5=G
 
-    // Settings views
-    private TextView tvSecAiTitle, tvSettingsModelInfo, tvLblSysPrompt, tvLblMaxTok, tvLblTemp, tvLblCtx;
-    private TextView tvTextSizeLabel, tvSecMtgTitle, tvSettingsMtgInfo, tvSecPinTitle, tvAutoLockLabel, tvSecBackupTitle;
-    private Button btnToggleRam, btnImportGguf, btnSaveAiSettings, btnSettingsMtgUpdate;
-    private Button btnSetPin, btnDisablePin, btnExportBackup, btnImportBackup, btnDeleteAllChats;
-    private EditText etSettingsSysPrompt, etSettingsMaxTokens, etSettingsTemp, etSettingsCtx;
+    // Settings Tab
+    private TextView tvSecAiTitle, tvLblSysPrompt, tvHelpSysPrompt, tvLblExtraPrompt, tvHelpExtraPrompt;
+    private TextView tvSecPerfTitle, tvSettingsModelInfo, tvLblMaxTok, tvHelpMaxTok, tvLblTemp, tvHelpTemp, tvLblCtx, tvHelpCtx;
+    private TextView tvSecMtgTitle, tvSettingsMtgInfo, tvSecPinTitle, tvAutoLockLabel, tvTextSizeLabel;
+    private Button btnResetPrompt, btnToggleRam, btnImportGguf, btnSaveAiSettings;
+    private Button btnTokShort, btnTokMed, btnTokLong, btnTempFocused, btnTempBalanced, btnTempCreative;
+    private Button btnSettingsMtgUpdate, btnSetPin, btnDisablePin, btnExportBackup, btnImportBackup, btnDeleteAllChats;
+    private EditText etSettingsSysPrompt, etSettingsExtraPrompt, etSettingsMaxTokens, etSettingsTemp, etSettingsCtx;
     private SeekBar sbTextSize;
     private Spinner spAutoLock;
     private boolean settingAutoLockSpinner = false;
@@ -161,11 +177,12 @@ public class MainActivity extends AppCompatActivity {
     private boolean postUnlockInitialized = false;
 
     private String systemPrompt;
+    private String extraPrompt;
     private String activeModelPath = "";
-    private String activeModelName = "SmolLM2-360M (bundled)";
+    private String activeModelName = "SmolLM2-360M";
     private int maxTokens = 220;
     private float temperature = 0.7f;
-    private int ctxSize = 512; // Crash-safe default for 1 GB RAM
+    private int ctxSize = 512;
     private float textSizeSp = 14f;
 
     @Override
@@ -176,8 +193,9 @@ public class MainActivity extends AppCompatActivity {
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         i18n.setLang(prefs.getString(KEY_LANG, I18n.LANG_EN));
         systemPrompt = prefs.getString(KEY_SYS_PROMPT, "");
+        extraPrompt = prefs.getString(KEY_EXTRA_PROMPT, "");
         activeModelPath = prefs.getString(KEY_MODEL_PATH, "");
-        activeModelName = prefs.getString(KEY_MODEL_NAME, "SmolLM2-360M (bundled)");
+        activeModelName = prefs.getString(KEY_MODEL_NAME, "SmolLM2-360M");
         maxTokens = prefs.getInt(KEY_MAX_TOKENS, 220);
         temperature = prefs.getFloat(KEY_TEMP, 0.7f);
         ctxSize = prefs.getInt(KEY_CTX, 512);
@@ -205,6 +223,43 @@ public class MainActivity extends AppCompatActivity {
         showLockIfNeeded();
     }
 
+    /**
+     * Smart Back key navigation:
+     *  - On Lock Screen: background the app without bypassing lock.
+     *  - Inside an open chat: return to Chats list (cleaning up unused empty chats).
+     *  - On MTG / Decks / Life / Settings: return to Chats (Home) instead of exiting!
+     *  - Already on Chats list (Home): ask cleanly before exiting.
+     */
+    @Override
+    public void onBackPressed() {
+        if (layoutLockOverlay.getVisibility() == View.VISIBLE) {
+            moveTaskToBack(true);
+            return;
+        }
+        if (currentTab == TAB_CHATS && inConversation) {
+            exitConversationToChatsList();
+            return;
+        }
+        if (currentTab != TAB_CHATS) {
+            selectTab(TAB_CHATS);
+            return;
+        }
+        new TlamatiniDialog(this)
+                .setTitle(i18n.t("Exit Tlamatini?", "¿Salir de Tlamatini?"))
+                .setMessage(i18n.t(
+                        "Your chats, memory notes, and decks stay saved offline.",
+                        "Tus chats, memoria y mazos quedan guardados sin conexión."
+                ))
+                .setNegative(i18n.t("Stay", "Quedarse"), null)
+                .setPositive(i18n.t("Exit", "Salir"), new TlamatiniDialog.OnClick() {
+                    @Override
+                    public void onClick(Dialog d) {
+                        finish();
+                    }
+                })
+                .show();
+    }
+
     private void bindViews() {
         layoutMainApp = findViewById(R.id.layoutMainApp);
         layoutLockOverlay = findViewById(R.id.layoutLockOverlay);
@@ -224,45 +279,57 @@ public class MainActivity extends AppCompatActivity {
         tabLife = findViewById(R.id.tabLife);
         tabSettings = findViewById(R.id.tabSettings);
 
+        indChats = findViewById(R.id.indChats);
+        indMtg = findViewById(R.id.indMtg);
+        indDecks = findViewById(R.id.indDecks);
+        indLife = findViewById(R.id.indLife);
+        indSettings = findViewById(R.id.indSettings);
+
         navChats = findViewById(R.id.navChats);
         navMtg = findViewById(R.id.navMtg);
         navDecks = findViewById(R.id.navDecks);
         navLife = findViewById(R.id.navLife);
         navSettings = findViewById(R.id.navSettings);
 
-        btnChatList = findViewById(R.id.btnChatList);
-        btnNewChat = findViewById(R.id.btnNewChat);
-        btnMemory = findViewById(R.id.btnMemory);
+        viewChatsList = findViewById(R.id.viewChatsList);
+        viewChatThread = findViewById(R.id.viewChatThread);
+        etChatSearch = findViewById(R.id.etChatSearch);
+        btnMemoryFromList = findViewById(R.id.btnMemoryFromList);
+        tvChatsHint = findViewById(R.id.tvChatsHint);
+        lvChatsList = findViewById(R.id.lvChatsList);
+        btnNewChatHome = findViewById(R.id.btnNewChatHome);
+
+        btnBackToChats = findViewById(R.id.btnBackToChats);
+        tvActiveChatTitle = findViewById(R.id.tvActiveChatTitle);
+        btnMemoryInChat = findViewById(R.id.btnMemoryInChat);
         listView = findViewById(R.id.listView);
-        chipExplainCard = findViewById(R.id.chipExplainCard);
-        chipDeckIdeas = findViewById(R.id.chipDeckIdeas);
-        chipTranslate = findViewById(R.id.chipTranslate);
-        chipFreeRam = findViewById(R.id.chipFreeRam);
-        btnPasteChat = findViewById(R.id.btnPasteChat);
         etPrompt = findViewById(R.id.etPrompt);
         btnSend = findViewById(R.id.btnSend);
         btnStop = findViewById(R.id.btnStop);
 
         etMtgSearch = findViewById(R.id.etMtgSearch);
-        btnPasteMtg = findViewById(R.id.btnPasteMtg);
-        btnMtgSearch = findViewById(R.id.btnMtgSearch);
-        btnMtgUpdateQuick = findViewById(R.id.btnMtgUpdateQuick);
+        btnMtgClearSearch = findViewById(R.id.btnMtgClearSearch);
         spMtgFormat = findViewById(R.id.spMtgFormat);
         spMtgColor = findViewById(R.id.spMtgColor);
+        btnMtgUpdateQuick = findViewById(R.id.btnMtgUpdateQuick);
         tvMtgStatus = findViewById(R.id.tvMtgStatus);
         lvMtgResults = findViewById(R.id.lvMtgResults);
 
         btnSelectDeck = findViewById(R.id.btnSelectDeck);
         btnNewDeck = findViewById(R.id.btnNewDeck);
+        tvDeckSummary = findViewById(R.id.tvDeckSummary);
+        tvDeckCurve = findViewById(R.id.tvDeckCurve);
+        btnDeckAddCard = findViewById(R.id.btnDeckAddCard);
         btnDeckSuggest = findViewById(R.id.btnDeckSuggest);
+        btnDeckAnalyzeAi = findViewById(R.id.btnDeckAnalyzeAi);
         btnDeckImport = findViewById(R.id.btnDeckImport);
         btnDeckCopy = findViewById(R.id.btnDeckCopy);
         btnDeckDelete = findViewById(R.id.btnDeckDelete);
-        tvDeckSummary = findViewById(R.id.tvDeckSummary);
         lvDeckCards = findViewById(R.id.lvDeckCards);
 
         btnLifePlayers = findViewById(R.id.btnLifePlayers);
         btnLifeStart = findViewById(R.id.btnLifeStart);
+        btnLifeAwake = findViewById(R.id.btnLifeAwake);
         btnLifeReset = findViewById(R.id.btnLifeReset);
         btnCoin = findViewById(R.id.btnCoin);
         btnD6 = findViewById(R.id.btnD6);
@@ -271,50 +338,85 @@ public class MainActivity extends AppCompatActivity {
         containerPlayers = findViewById(R.id.containerPlayers);
 
         tvSecAiTitle = findViewById(R.id.tvSecAiTitle);
-        tvSettingsModelInfo = findViewById(R.id.tvSettingsModelInfo);
+        btnResetPrompt = findViewById(R.id.btnResetPrompt);
         tvLblSysPrompt = findViewById(R.id.tvLblSysPrompt);
-        tvLblMaxTok = findViewById(R.id.tvLblMaxTok);
-        tvLblTemp = findViewById(R.id.tvLblTemp);
-        tvLblCtx = findViewById(R.id.tvLblCtx);
-        tvTextSizeLabel = findViewById(R.id.tvTextSizeLabel);
-        tvSecMtgTitle = findViewById(R.id.tvSecMtgTitle);
-        tvSettingsMtgInfo = findViewById(R.id.tvSettingsMtgInfo);
-        tvSecPinTitle = findViewById(R.id.tvSecPinTitle);
-        tvAutoLockLabel = findViewById(R.id.tvAutoLockLabel);
-        tvSecBackupTitle = findViewById(R.id.tvSecBackupTitle);
+        tvHelpSysPrompt = findViewById(R.id.tvHelpSysPrompt);
+        etSettingsSysPrompt = findViewById(R.id.etSettingsSysPrompt);
+        tvLblExtraPrompt = findViewById(R.id.tvLblExtraPrompt);
+        tvHelpExtraPrompt = findViewById(R.id.tvHelpExtraPrompt);
+        etSettingsExtraPrompt = findViewById(R.id.etSettingsExtraPrompt);
 
+        tvSecPerfTitle = findViewById(R.id.tvSecPerfTitle);
+        tvSettingsModelInfo = findViewById(R.id.tvSettingsModelInfo);
         btnToggleRam = findViewById(R.id.btnToggleRam);
         btnImportGguf = findViewById(R.id.btnImportGguf);
+        tvLblMaxTok = findViewById(R.id.tvLblMaxTok);
+        tvHelpMaxTok = findViewById(R.id.tvHelpMaxTok);
+        btnTokShort = findViewById(R.id.btnTokShort);
+        btnTokMed = findViewById(R.id.btnTokMed);
+        btnTokLong = findViewById(R.id.btnTokLong);
+        etSettingsMaxTokens = findViewById(R.id.etSettingsMaxTokens);
+
+        tvLblTemp = findViewById(R.id.tvLblTemp);
+        tvHelpTemp = findViewById(R.id.tvHelpTemp);
+        btnTempFocused = findViewById(R.id.btnTempFocused);
+        btnTempBalanced = findViewById(R.id.btnTempBalanced);
+        btnTempCreative = findViewById(R.id.btnTempCreative);
+        etSettingsTemp = findViewById(R.id.etSettingsTemp);
+
+        tvLblCtx = findViewById(R.id.tvLblCtx);
+        tvHelpCtx = findViewById(R.id.tvHelpCtx);
+        etSettingsCtx = findViewById(R.id.etSettingsCtx);
         btnSaveAiSettings = findViewById(R.id.btnSaveAiSettings);
+
+        tvSecMtgTitle = findViewById(R.id.tvSecMtgTitle);
+        tvSettingsMtgInfo = findViewById(R.id.tvSettingsMtgInfo);
         btnSettingsMtgUpdate = findViewById(R.id.btnSettingsMtgUpdate);
+
+        tvSecPinTitle = findViewById(R.id.tvSecPinTitle);
         btnSetPin = findViewById(R.id.btnSetPin);
         btnDisablePin = findViewById(R.id.btnDisablePin);
+        tvAutoLockLabel = findViewById(R.id.tvAutoLockLabel);
+        spAutoLock = findViewById(R.id.spAutoLock);
+        tvTextSizeLabel = findViewById(R.id.tvTextSizeLabel);
+        sbTextSize = findViewById(R.id.sbTextSize);
         btnExportBackup = findViewById(R.id.btnExportBackup);
         btnImportBackup = findViewById(R.id.btnImportBackup);
         btnDeleteAllChats = findViewById(R.id.btnDeleteAllChats);
 
-        etSettingsSysPrompt = findViewById(R.id.etSettingsSysPrompt);
-        etSettingsMaxTokens = findViewById(R.id.etSettingsMaxTokens);
-        etSettingsTemp = findViewById(R.id.etSettingsTemp);
-        etSettingsCtx = findViewById(R.id.etSettingsCtx);
-        sbTextSize = findViewById(R.id.sbTextSize);
-        spAutoLock = findViewById(R.id.spAutoLock);
-
-        chatAdapter = new ChatAdapter(this, messages, new ChatAdapter.OnCopyClickListener() {
-            @Override
-            public void onCopy(String text) {
-                copyToClipboard(text);
-                toast(i18n.t("Copied!", "¡Copiado!"));
-            }
-        });
+        // Adapters
+        chatAdapter = new ChatAdapter(this, messages);
         chatAdapter.setTextSizeSp(textSizeSp);
         listView.setAdapter(chatAdapter);
 
-        mtgListAdapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, mtgDisplayList);
-        lvMtgResults.setAdapter(mtgListAdapter);
+        chatListAdapter = new ChatListAdapter(this, chatThreads, new ChatListAdapter.OnDeleteListener() {
+            @Override
+            public void onDelete(final AppDatabase.ChatThread thread) {
+                confirmDeleteChat(thread);
+            }
+        });
+        lvChatsList.setAdapter(chatListAdapter);
 
-        deckListAdapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, deckDisplayList);
-        lvDeckCards.setAdapter(deckListAdapter);
+        mtgCardAdapter = new MtgCardAdapter(this, mtgResults);
+        mtgCardAdapter.setTextSizeSp(textSizeSp);
+        lvMtgResults.setAdapter(mtgCardAdapter);
+
+        deckCardAdapter = new DeckCardAdapter(this, currentDeckCards, new DeckCardAdapter.OnQtyChangeListener() {
+            @Override
+            public void onDelta(AppDatabase.DeckEntry entry, int delta) {
+                appDb.addCardToDeck(currentDeckId, entry.cardName, delta);
+                refreshDeckView();
+            }
+
+            @Override
+            public void onCardTap(AppDatabase.DeckEntry entry) {
+                MtgDatabase.Card c = mtgDb.findExactByName(entry.cardName);
+                if (c != null) showMtgCardDialog(c);
+                else toast(i18n.mtgNotFoundMessage());
+            }
+        });
+        deckCardAdapter.setTextSizeSp(textSizeSp);
+        lvDeckCards.setAdapter(deckCardAdapter);
 
         String[] formats = new String[]{"All", "commander", "standard", "modern", "pioneer", "pauper", "legacy", "vintage"};
         spMtgFormat.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, formats));
@@ -323,27 +425,9 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void wireEvents() {
-        // Lock overlay
-        btnUnlock.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                handleUnlockAttempt();
-            }
-        });
-        btnLockLang.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                toggleLanguage();
-            }
-        });
-
-        // Header
-        btnLangToggle.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                toggleLanguage();
-            }
-        });
+        btnUnlock.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { handleUnlockAttempt(); } });
+        btnLockLang.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { toggleLanguage(); } });
+        btnLangToggle.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { toggleLanguage(); } });
         btnLockHeader.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -357,100 +441,94 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
-        // Bottom navigation
+        // Bottom 5-tab bar
         navChats.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { selectTab(TAB_CHATS); } });
         navMtg.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { selectTab(TAB_MTG); } });
         navDecks.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { selectTab(TAB_DECKS); } });
         navLife.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { selectTab(TAB_LIFE); } });
         navSettings.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { selectTab(TAB_SETTINGS); } });
 
-        // Chat tab controls
-        btnChatList.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { showChatsManagerDialog(); } });
-        btnNewChat.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { startNewChat(); } });
-        btnMemory.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { showMemoryDialog(); } });
-        btnPasteChat.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { pasteInto(etPrompt); } });
-        btnSend.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { sendMessage(); } });
-        btnStop.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { if (isGenerating) engine.nativeStop(); } });
-
-        listView.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
+        // Chats List (1A)
+        etChatSearch.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) { refreshChatsList(); }
+            @Override public void afterTextChanged(Editable s) { }
+        });
+        btnMemoryFromList.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { showMemoryDialog(); } });
+        btnNewChatHome.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { startNewChat(); } });
+        lvChatsList.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            @Override
+            public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
+                if (position >= 0 && position < chatThreads.size()) {
+                    AppDatabase.ChatThread t = chatThreads.get(position);
+                    openChat(t.id, t.title);
+                }
+            }
+        });
+        lvChatsList.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
             @Override
             public boolean onItemLongClick(AdapterView<?> parent, View view, int position, long id) {
-                copyToClipboard(messages.get(position).text);
-                toast(i18n.t("Copied!", "¡Copiado!"));
+                if (position >= 0 && position < chatThreads.size()) {
+                    showChatOptionsDialog(chatThreads.get(position));
+                }
                 return true;
             }
         });
 
-        // Extra #5: Quick Action Chips
-        chipExplainCard.setOnClickListener(new View.OnClickListener() {
+        // Open Conversation (1B)
+        btnBackToChats.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { exitConversationToChatsList(); } });
+        btnMemoryInChat.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { showMemoryDialog(); } });
+        btnSend.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { sendMessage(); } });
+        btnStop.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { if (isGenerating) engine.nativeStop(); } });
+        listView.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
             @Override
-            public void onClick(View v) {
-                etPrompt.setText(i18n.t("Explain MTG card \"Rhystic Study\" and its rulings", "Explica la carta MTG \"Rhystic Study\" y sus reglas"));
-                etPrompt.setSelection(etPrompt.getText().length());
-            }
-        });
-        chipDeckIdeas.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                selectTab(TAB_DECKS);
-                showDeckSuggestDialog();
-            }
-        });
-        chipTranslate.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                String prefix = i18n.isEs() ? "Traduce al inglés americano: " : "Translate to American Spanish: ";
-                etPrompt.setText(prefix + etPrompt.getText().toString());
-                etPrompt.setSelection(etPrompt.getText().length());
-            }
-        });
-        chipFreeRam.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                toggleAiRam();
+            public boolean onItemLongClick(AdapterView<?> parent, View view, int position, long id) {
+                if (position >= 0 && position < messages.size()) {
+                    copyToClipboard(messages.get(position).text);
+                    toast(i18n.t("Copied to clipboard!", "¡Copiado al portapapeles!"));
+                }
+                return true;
             }
         });
 
-        // MTG tab controls
-        btnPasteMtg.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { pasteInto(etMtgSearch); } });
-        btnMtgSearch.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { runMtgSearch(); } });
-        etMtgSearch.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+        // MTG live search-as-you-type
+        etMtgSearch.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) { scheduleMtgSearch(); }
+            @Override public void afterTextChanged(Editable s) { }
+        });
+        btnMtgClearSearch.setOnClickListener(new View.OnClickListener() {
             @Override
-            public boolean onEditorAction(TextView v, int actionId, KeyEvent event) {
-                if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_DONE) {
-                    runMtgSearch();
-                    return true;
-                }
-                return false;
+            public void onClick(View v) {
+                etMtgSearch.setText("");
+                runMtgSearch();
             }
         });
+        AdapterView.OnItemSelectedListener mtgFilterListener = new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> p, View v, int pos, long id) { if (postUnlockInitialized) runMtgSearch(); }
+            @Override public void onNothingSelected(AdapterView<?> p) { }
+        };
+        spMtgFormat.setOnItemSelectedListener(mtgFilterListener);
+        spMtgColor.setOnItemSelectedListener(mtgFilterListener);
         btnMtgUpdateQuick.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { confirmAndRunMtgUpdate(); } });
         lvMtgResults.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             @Override
             public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
-                if (position >= 0 && position < mtgResults.size()) {
-                    showMtgCardDialog(mtgResults.get(position));
-                }
+                if (position >= 0 && position < mtgResults.size()) showMtgCardDialog(mtgResults.get(position));
             }
         });
 
-        // Decks tab controls
+        // Decks tab
         btnSelectDeck.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { showDeckPickerDialog(); } });
         btnNewDeck.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { showCreateDeckDialog(); } });
+        btnDeckAddCard.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { showQuickAddCardToDeckDialog(); } });
         btnDeckSuggest.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { showDeckSuggestDialog(); } });
+        btnDeckAnalyzeAi.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { analyzeDeckWithAi(); } });
         btnDeckImport.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { showImportDecklistDialog(); } });
         btnDeckCopy.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { copyCurrentDecklist(); } });
         btnDeckDelete.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { confirmDeleteCurrentDeck(); } });
-        lvDeckCards.setOnItemClickListener(new AdapterView.OnItemClickListener() {
-            @Override
-            public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
-                if (position >= 0 && position < currentDeckCards.size()) {
-                    showDeckCardActionDialog(currentDeckCards.get(position));
-                }
-            }
-        });
 
-        // Life counter controls (Extra #3)
+        // Life counter
         btnLifePlayers.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -466,37 +544,44 @@ public class MainActivity extends AppCompatActivity {
                 resetLifeTotals();
             }
         });
-        btnLifeReset.setOnClickListener(new View.OnClickListener() {
+        btnLifeAwake.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                resetLifeTotals();
+                lifeKeepAwake = !lifeKeepAwake;
+                updateKeepAwakeFlag();
+                updateLifeAwakeButton();
             }
         });
+        btnLifeReset.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { resetLifeTotals(); } });
         btnCoin.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                boolean heads = random.nextBoolean();
-                tvDiceResult.setText(heads
+                tvDiceResult.setText(random.nextBoolean()
                         ? i18n.t("Coin: HEADS", "Moneda: CARA")
                         : i18n.t("Coin: TAILS", "Moneda: CRUZ"));
             }
         });
-        btnD6.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                int r = random.nextInt(6) + 1;
-                tvDiceResult.setText("D6: " + r);
-            }
-        });
-        btnD20.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                int r = random.nextInt(20) + 1;
-                tvDiceResult.setText("D20: " + r);
-            }
-        });
+        btnD6.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { tvDiceResult.setText("D6: " + (random.nextInt(6) + 1)); } });
+        btnD20.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { tvDiceResult.setText("D20: " + (random.nextInt(20) + 1)); } });
 
-        // Settings controls
+        // Settings
+        btnResetPrompt.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                systemPrompt = "";
+                prefs.edit().remove(KEY_SYS_PROMPT).apply();
+                etSettingsSysPrompt.setText(i18n.defaultSystemPrompt());
+                toast(i18n.t("Restored original System Prompt!", "¡Prompt original restaurado!"));
+            }
+        });
+        btnTokShort.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { setMaxTokensPreset(100); } });
+        btnTokMed.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { setMaxTokensPreset(220); } });
+        btnTokLong.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { setMaxTokensPreset(450); } });
+
+        btnTempFocused.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { setTempPreset(0.3f); } });
+        btnTempBalanced.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { setTempPreset(0.7f); } });
+        btnTempCreative.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { setTempPreset(1.1f); } });
+
         btnToggleRam.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { toggleAiRam(); } });
         btnImportGguf.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { pickFile(REQ_PICK_GGUF); } });
         btnSaveAiSettings.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { saveAiSettings(); } });
@@ -513,7 +598,6 @@ public class MainActivity extends AppCompatActivity {
         btnImportBackup.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { pickFile(REQ_PICK_BACKUP); } });
         btnDeleteAllChats.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { confirmDeleteAllChats(); } });
 
-        // Extra #4: Text Size Slider (12sp..22sp)
         sbTextSize.setProgress(Math.max(0, Math.min(10, Math.round(textSizeSp - 12f))));
         sbTextSize.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
@@ -521,6 +605,8 @@ public class MainActivity extends AppCompatActivity {
                 textSizeSp = 12f + progress;
                 tvTextSizeLabel.setText(i18n.t("Text Size (A- / A+): ", "Tamaño de Texto (A- / A+): ") + (int) textSizeSp + "sp");
                 chatAdapter.setTextSizeSp(textSizeSp);
+                mtgCardAdapter.setTextSizeSp(textSizeSp);
+                deckCardAdapter.setTextSizeSp(textSizeSp);
                 prefs.edit().putFloat(KEY_TEXT_SIZE, textSizeSp).apply();
             }
             @Override public void onStartTrackingTouch(SeekBar seekBar) { }
@@ -538,9 +624,7 @@ public class MainActivity extends AppCompatActivity {
                         SecurityManager.AUTOLOCK_15_MIN,
                         SecurityManager.AUTOLOCK_NEVER
                 };
-                if (pos >= 0 && pos < vals.length) {
-                    sec.setAutoLockMs(vals[pos]);
-                }
+                if (pos >= 0 && pos < vals.length) sec.setAutoLockMs(vals[pos]);
             }
             @Override public void onNothingSelected(AdapterView<?> parent) { }
         });
@@ -604,13 +688,13 @@ public class MainActivity extends AppCompatActivity {
         postUnlockInitialized = true;
 
         appDb = new AppDatabase(this, sec);
-        loadOrCreateInitialChat();
+        refreshChatsList();
+        showChatsListView();
         refreshDeckView();
         renderLifePlayers();
         refreshSettingsFields();
 
-        // Extract preloaded MTG DB + load crash-safe AI model in background
-        setStatus(i18n.t("Preparing MTG DB & Offline AI...", "Preparando Base MTG e IA Offline..."));
+        setStatus(i18n.t("● Preparing MTG DB & Offline AI...", "● Preparando Base MTG e IA Offline..."));
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -620,6 +704,7 @@ public class MainActivity extends AppCompatActivity {
                     public void run() {
                         refreshMtgInfoLabels();
                         runMtgSearch();
+                        refreshDeckView();
                     }
                 });
                 loadAiModelInternal();
@@ -633,13 +718,11 @@ public class MainActivity extends AppCompatActivity {
         i18n.setLang(i18n.isEs() ? I18n.LANG_EN : I18n.LANG_ES);
         prefs.edit().putString(KEY_LANG, i18n.getLang()).apply();
         applyLanguage();
-        if (layoutLockOverlay.getVisibility() == View.VISIBLE) {
-            showLockIfNeeded();
-        }
+        if (layoutLockOverlay.getVisibility() == View.VISIBLE) showLockIfNeeded();
     }
 
     private void applyLanguage() {
-        btnLangToggle.setText(i18n.isEs() ? "ES ✓" : "EN ✓");
+        btnLangToggle.setText(i18n.isEs() ? "ES" : "EN");
         btnLockHeader.setText(i18n.t("Lock", "Bloquear"));
 
         navChats.setText(i18n.t("Chats", "Chats"));
@@ -648,47 +731,84 @@ public class MainActivity extends AppCompatActivity {
         navLife.setText(i18n.t("Life", "Vida"));
         navSettings.setText(i18n.t("Settings", "Ajustes"));
 
-        btnNewChat.setText(i18n.t("+ New", "+ Nuevo"));
-        btnMemory.setText(i18n.t("Memory", "Memoria"));
-        chipExplainCard.setText(i18n.t("Explain Card", "Explicar Carta"));
-        chipDeckIdeas.setText(i18n.t("Deck Ideas", "Ideas de Mazo"));
-        chipTranslate.setText(i18n.t("Translate EN↔ES", "Traducir EN↔ES"));
-        btnPasteChat.setText(i18n.t("Paste", "Pegar"));
-        etPrompt.setHint(i18n.t("Ask anything offline...", "Pregunta lo que quieras sin internet..."));
+        etChatSearch.setHint(i18n.t("Search chats...", "Buscar chats..."));
+        btnMemoryFromList.setText(i18n.t("Memory", "Memoria"));
+        tvChatsHint.setText(i18n.t(
+                "Tap a chat to open • Long-press to Pin or Rename • Tap × to delete",
+                "Toca un chat para abrir • Mantén presionado para Fijar o Renombrar • Toca × para borrar"
+        ));
+        btnNewChatHome.setText(i18n.t("+ New Chat", "+ Nuevo Chat"));
+        btnBackToChats.setText(i18n.t("← Chats", "← Chats"));
+        btnMemoryInChat.setText(i18n.t("Memory", "Memoria"));
+        etPrompt.setHint(i18n.t("Message Tlamatini...", "Escribe a Tlamatini..."));
         btnSend.setText(i18n.t("Send", "Enviar"));
         btnStop.setText(i18n.t("Stop", "Parar"));
-        chatAdapter.setCopyLabel(i18n.t("Copy", "Copiar"));
 
         etMtgSearch.setHint(i18n.t("Search MTG card or text...", "Buscar carta MTG o texto..."));
-        btnPasteMtg.setText(i18n.t("Paste", "Pegar"));
-        btnMtgSearch.setText(i18n.t("Search", "Buscar"));
         btnMtgUpdateQuick.setText(i18n.t("Update DB", "Actualizar"));
 
         btnNewDeck.setText(i18n.t("+ Deck", "+ Mazo"));
-        btnDeckSuggest.setText(i18n.t("Suggest Cards", "Sugerir Cartas"));
-        btnDeckImport.setText(i18n.t("Import List", "Importar Lista"));
-        btnDeckCopy.setText(i18n.t("Copy List", "Copiar Lista"));
-        btnDeckDelete.setText(i18n.t("Delete Deck", "Borrar Mazo"));
+        btnDeckAddCard.setText(i18n.t("+ Add Card", "+ Carta"));
+        btnDeckSuggest.setText(i18n.t("Suggest", "Sugerir"));
+        btnDeckAnalyzeAi.setText(i18n.t("Ask AI", "Analizar IA"));
+        btnDeckImport.setText(i18n.t("Import", "Importar"));
+        btnDeckCopy.setText(i18n.t("Copy", "Copiar"));
+        btnDeckDelete.setText(i18n.t("Delete", "Borrar"));
 
         btnLifeStart.setText(lifeStartAmount + " " + i18n.t("Life", "Vida"));
         btnLifeReset.setText(i18n.t("Reset", "Reiniciar"));
         btnCoin.setText(i18n.t("Coin", "Moneda"));
+        updateLifeAwakeButton();
 
-        tvSecAiTitle.setText(i18n.t("AI Engine & RAM Control", "Motor IA y Control de RAM"));
+        tvSecAiTitle.setText(i18n.t("AI Behavior", "Comportamiento de IA"));
+        btnResetPrompt.setText(i18n.t("Reset to Original", "Restaurar Original"));
+        tvLblSysPrompt.setText(i18n.t("System Prompt (Base Rules)", "Prompt del Sistema (Reglas Base)"));
+        tvHelpSysPrompt.setText(i18n.t(
+                "Hidden instructions the AI follows on every message. Tap 'Reset to Original' anytime to restore the default uncensored rules.",
+                "Instrucciones internas que la IA sigue en cada mensaje. Toca 'Restaurar Original' en cualquier momento para volver al original sin censura."
+        ));
+        tvLblExtraPrompt.setText(i18n.t("Add Extra Instructions (Optional)", "Agregar Instrucciones Extra (Opcional)"));
+        tvHelpExtraPrompt.setText(i18n.t(
+                "Adds your own extra rules on top of the original prompt without erasing it (e.g., 'Keep replies short' or 'Talk like a scholar').",
+                "Agrega tus propias reglas encima del prompt original sin borrarlo (ej. 'Responde corto' o 'Habla como maestro')."
+        ));
+        etSettingsExtraPrompt.setHint(i18n.t("Optional add-on instructions...", "Instrucciones extra opcionales..."));
+
+        tvSecPerfTitle.setText(i18n.t("Reply Style, Memory & RAM", "Estilo, Memoria y RAM"));
         btnImportGguf.setText(i18n.t("Import .gguf", "Importar .gguf"));
-        tvLblSysPrompt.setText(i18n.t("System Prompt (Uncensored)", "Prompt del Sistema (Sin Censura)"));
-        tvLblMaxTok.setText(i18n.t("Max Tokens", "Máx Tokens"));
-        tvLblTemp.setText(i18n.t("Temp", "Temp"));
-        tvLblCtx.setText(i18n.t("Context", "Contexto"));
-        btnSaveAiSettings.setText(i18n.t("Save AI Settings", "Guardar Ajustes IA"));
-        tvTextSizeLabel.setText(i18n.t("Text Size (A- / A+): ", "Tamaño de Texto (A- / A+): ") + (int) textSizeSp + "sp");
+        tvLblMaxTok.setText(i18n.t("Reply Length (Max Tokens)", "Largo de Respuesta (Máx Tokens)"));
+        tvHelpMaxTok.setText(i18n.t(
+                "How long one answer can be (~150 words at 220). Higher = longer answers, slightly slower.",
+                "Qué tan larga puede ser cada respuesta (~150 palabras en 220). Más alto = más largo, un poco más lento."
+        ));
+        btnTokShort.setText(i18n.t("Short", "Corto"));
+        btnTokMed.setText(i18n.t("Medium", "Medio"));
+        btnTokLong.setText(i18n.t("Long", "Largo"));
+
+        tvLblTemp.setText(i18n.t("Creativity (Temp)", "Creatividad (Temp)"));
+        tvHelpTemp.setText(i18n.t(
+                "Low (0.3) = focused & serious. Balanced (0.7) = natural chat. High (1.1) = wild & creative stories.",
+                "Baja (0.3) = serio y directo. Balanceada (0.7) = natural. Alta (1.1) = historias creativas y libres."
+        ));
+        btnTempFocused.setText(i18n.t("Focused", "Serio"));
+        btnTempBalanced.setText(i18n.t("Balanced", "Normal"));
+        btnTempCreative.setText(i18n.t("Creative", "Creativo"));
+
+        tvLblCtx.setText(i18n.t("Short-Term Memory (Context)", "Memoria a Corto Plazo (Contexto)"));
+        tvHelpCtx.setText(i18n.t(
+                "How much of the current chat the AI holds in RAM at once. Keep at 512 on 1 GB RAM phones to avoid crashes.",
+                "Cuánto del chat actual guarda la IA en RAM a la vez. Déjalo en 512 en equipos de 1 GB RAM para evitar cierres."
+        ));
+        btnSaveAiSettings.setText(i18n.t("Save AI Settings", "Guardar Ajustes de IA"));
+
         tvSecMtgTitle.setText(i18n.t("MTG Offline Database", "Base de Datos MTG Offline"));
         btnSettingsMtgUpdate.setText(i18n.t("Update MTG Database (Online)", "Actualizar Base MTG (Internet)"));
-        tvSecPinTitle.setText(i18n.t("PIN Lock & Auto-Lock", "Bloqueo PIN y Auto-Bloqueo"));
+
+        tvSecPinTitle.setText(i18n.t("Security, Display & Backup", "Seguridad, Pantalla y Respaldo"));
         btnSetPin.setText(i18n.t("Set / Change PIN", "Crear / Cambiar PIN"));
         btnDisablePin.setText(i18n.t("Disable PIN", "Desactivar PIN"));
         tvAutoLockLabel.setText(i18n.t("Auto-Lock Timer", "Temporizador Auto-Bloqueo"));
-        tvSecBackupTitle.setText(i18n.t("Backup & Data", "Respaldo y Datos"));
+        tvTextSizeLabel.setText(i18n.t("Text Size (A- / A+): ", "Tamaño de Texto (A- / A+): ") + (int) textSizeSp + "sp");
         btnExportBackup.setText(i18n.t("Export Backup", "Exportar Respaldo"));
         btnImportBackup.setText(i18n.t("Restore Backup", "Restaurar Respaldo"));
         btnDeleteAllChats.setText(i18n.t("Delete All Chats", "Borrar Todos los Chats"));
@@ -710,8 +830,7 @@ public class MainActivity extends AppCompatActivity {
         spAutoLock.setSelection(idx);
         settingAutoLockSpinner = false;
 
-        updateRamButtonsText();
-        refreshMtgInfoLabels();
+        refreshSettingsFields();
         renderLifePlayers();
     }
 
@@ -724,17 +843,28 @@ public class MainActivity extends AppCompatActivity {
         tabSettings.setVisibility(tab == TAB_SETTINGS ? View.VISIBLE : View.GONE);
 
         int active = Color.parseColor("#2ECC71");
-        int idle = Color.parseColor("#9FB0C0");
+        int idle = Color.parseColor("#9AAAB8");
+        int clear = Color.TRANSPARENT;
+
         navChats.setTextColor(tab == TAB_CHATS ? active : idle);
         navMtg.setTextColor(tab == TAB_MTG ? active : idle);
         navDecks.setTextColor(tab == TAB_DECKS ? active : idle);
         navLife.setTextColor(tab == TAB_LIFE ? active : idle);
         navSettings.setTextColor(tab == TAB_SETTINGS ? active : idle);
 
+        indChats.setBackgroundColor(tab == TAB_CHATS ? active : clear);
+        indMtg.setBackgroundColor(tab == TAB_MTG ? active : clear);
+        indDecks.setBackgroundColor(tab == TAB_DECKS ? active : clear);
+        indLife.setBackgroundColor(tab == TAB_LIFE ? active : clear);
+        indSettings.setBackgroundColor(tab == TAB_SETTINGS ? active : clear);
+
+        updateKeepAwakeFlag();
         if (tab == TAB_SETTINGS) {
             refreshSettingsFields();
         } else if (tab == TAB_DECKS) {
             refreshDeckView();
+        } else if (tab == TAB_CHATS && !inConversation) {
+            refreshChatsList();
         }
     }
 
@@ -742,22 +872,21 @@ public class MainActivity extends AppCompatActivity {
 
     private void loadAiModelInternal() {
         if (!LlamaEngine.isNativeLibraryAvailable()) {
-            setStatus(i18n.t("Native AI lib missing", "Falta biblioteca nativa IA"));
+            setStatus(i18n.t("● Native AI lib missing", "● Falta biblioteca nativa IA"));
             return;
         }
         isModelLoading = true;
         updateSendControls();
-        setStatus(i18n.t("Loading offline AI...", "Cargando IA offline..."));
+        setStatus(i18n.t("● Loading offline AI...", "● Cargando IA offline..."));
 
         File modelFile = resolveModelFile();
         if (modelFile == null || !modelFile.exists()) {
             isModelLoading = false;
-            setStatus(i18n.t("No AI model • MTG DB Ready", "Sin modelo IA • Base MTG Lista"));
+            setStatus(i18n.t("● No AI model • MTG Ready", "● Sin modelo IA • MTG Lista"));
             updateSendControls();
             return;
         }
 
-        // Crash-safe low-RAM threads & batch for 1 GB RAM devices (avoids big.LITTLE spinlock stalls)
         int threads = Math.max(1, Math.min(2, Runtime.getRuntime().availableProcessors()));
         boolean ok = engine.nativeLoadModel(modelFile.getAbsolutePath(), ctxSize, threads, 32);
         isModelLoading = false;
@@ -765,15 +894,14 @@ public class MainActivity extends AppCompatActivity {
         if (ok) {
             activeModelPath = modelFile.getAbsolutePath();
             MtgDatabase.DbStats st = mtgDb.getStats();
-            setStatus("OFFLINE • " + activeModelName + " • MTG (" + st.cardCount + ")");
+            setStatus("● Offline • " + activeModelName + " • MTG (" + st.cardCount + ")");
         } else {
-            setStatus(i18n.t("AI load failed (low RAM?) • MTG DB Ready", "Error cargando IA (poca RAM) • MTG Lista"));
+            setStatus(i18n.t("● AI load failed (low RAM?) • MTG Ready", "● Error IA (poca RAM) • MTG Lista"));
         }
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
                 updateSendControls();
-                updateRamButtonsText();
                 refreshSettingsFields();
             }
         });
@@ -786,22 +914,20 @@ public class MainActivity extends AppCompatActivity {
         }
         File outFile = new File(getFilesDir(), BUNDLED_MODEL_ASSET);
         if (outFile.exists() && outFile.length() > 1024 * 1024) {
-            activeModelName = "SmolLM2-360M (bundled)";
+            activeModelName = "SmolLM2-360M";
             return outFile;
         }
         try {
             InputStream in = getAssets().open(BUNDLED_MODEL_ASSET);
-            setStatus(i18n.t("First launch: extracting AI model...", "Primer inicio: extrayendo modelo IA..."));
+            setStatus(i18n.t("● First launch: extracting AI model...", "● Primer inicio: extrayendo IA..."));
             OutputStream out = new FileOutputStream(outFile);
             byte[] buf = new byte[65536];
             int n;
-            while ((n = in.read(buf)) != -1) {
-                out.write(buf, 0, n);
-            }
+            while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
             out.flush();
             out.close();
             in.close();
-            activeModelName = "SmolLM2-360M (bundled)";
+            activeModelName = "SmolLM2-360M";
             return outFile;
         } catch (Exception e) {
             if (outFile.exists()) {
@@ -812,64 +938,70 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    // Extra #7: Free RAM Button
     private void toggleAiRam() {
         if (isGenerating || isModelLoading) return;
         if (engine.nativeIsLoaded()) {
             engine.nativeStop();
             engine.nativeUnload();
             System.gc();
-            setStatus(i18n.t("RAM Freed • AI Unloaded • MTG DB Ready", "RAM Liberada • IA Descargada • MTG Lista"));
+            setStatus(i18n.t("● RAM Freed • MTG Ready", "● RAM Libre • MTG Lista"));
             toast(i18n.t("AI unloaded — RAM freed!", "¡IA descargada — RAM liberada!"));
-            updateRamButtonsText();
+            refreshSettingsFields();
             updateSendControls();
         } else {
-            new Thread(new Runnable() {
-                @Override
-                public void run() {
-                    loadAiModelInternal();
-                }
-            }).start();
+            new Thread(new Runnable() { @Override public void run() { loadAiModelInternal(); } }).start();
         }
     }
 
-    private void updateRamButtonsText() {
-        boolean loaded = engine != null && engine.nativeIsLoaded();
-        String label = loaded
-                ? i18n.t("Free RAM (Unload AI)", "Liberar RAM (Descargar IA)")
-                : i18n.t("Reload AI Model", "Recargar Modelo IA");
-        btnToggleRam.setText(label);
-        chipFreeRam.setText(loaded ? i18n.t("Free RAM", "Liberar RAM") : i18n.t("Load AI", "Cargar IA"));
-    }
-
-    // ==================== MULTI-CHAT & LONG-TERM MEMORY ====================
-
-    private void loadOrCreateInitialChat() {
-        long savedId = prefs.getLong(KEY_ACTIVE_CHAT, -1);
-        List<AppDatabase.ChatThread> chats = appDb.listChats();
-        AppDatabase.ChatThread selected = null;
-        for (AppDatabase.ChatThread t : chats) {
-            if (t.id == savedId) {
-                selected = t;
-                break;
+    private String getDeviceRamSummary() {
+        try {
+            ActivityManager am = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+            if (am != null) {
+                ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+                am.getMemoryInfo(mi);
+                long freeMb = mi.availMem / (1024L * 1024L);
+                return i18n.t("Free RAM: ", "RAM Libre: ") + freeMb + " MB";
             }
+        } catch (Exception ignored) { }
+        return "";
+    }
+
+    // ==================== CHATS LIST & CONVERSATION ====================
+
+    private void refreshChatsList() {
+        if (appDb == null) return;
+        String q = etChatSearch != null ? etChatSearch.getText().toString() : "";
+        chatThreads.clear();
+        chatThreads.addAll(appDb.listChats(q));
+        chatListAdapter.notifyDataSetChanged();
+    }
+
+    private void showChatsListView() {
+        inConversation = false;
+        viewChatThread.setVisibility(View.GONE);
+        viewChatsList.setVisibility(View.VISIBLE);
+        refreshChatsList();
+    }
+
+    private void exitConversationToChatsList() {
+        if (isGenerating) {
+            engine.nativeStop();
         }
-        if (selected == null && !chats.isEmpty()) {
-            selected = chats.get(0);
+        // Smart cleanup: remove untouched empty "New Chat" so list stays clean
+        if (currentChatId > 0 && appDb != null && appDb.countUserMessages(currentChatId) == 0) {
+            appDb.deleteChat(currentChatId);
+            currentChatId = -1;
         }
-        if (selected == null) {
-            startNewChat();
-        } else {
-            openChat(selected.id, selected.title);
-        }
+        hideKeyboard();
+        showChatsListView();
     }
 
     private void startNewChat() {
         String title = i18n.t("New Chat", "Nuevo Chat");
         long id = appDb.createChat(title);
         String welcome = i18n.t(
-                "Tlamatini Ready (100% Offline • Uncensored)\n\n• Ask any MTG card or ruling — verified directly from Scryfall Local DB (zero hallucinations).\n• Use 'Memory' to save facts I should remember across chats.\n• Tap Copy on any bubble or Paste in the input bar.",
-                "Tlamatini Listo (100% Offline • Sin Censura)\n\n• Pregunta por cualquier carta o regla de MTG — verificado directo en la Base Local Scryfall (cero inventos).\n• Usa 'Memoria' para guardar datos que recordaré entre chats.\n• Toca Copiar en cualquier mensaje o Pegar en la barra."
+                "Tlamatini Ready (Offline • Uncensored)\n\n• Ask any MTG card or ruling — 100% verified from Scryfall Local DB.\n• Long-press any message to copy.\n• Tap Memory to save facts I should remember across chats.",
+                "Tlamatini Listo (Offline • Sin Censura)\n\n• Pregunta por cualquier carta o regla MTG — 100% verificado en la Base Scryfall.\n• Mantén presionado cualquier mensaje para copiar.\n• Toca Memoria para guardar datos entre chats."
         );
         appDb.addMessage(id, ChatMessage.ROLE_ASSISTANT, welcome);
         openChat(id, title);
@@ -877,115 +1009,120 @@ public class MainActivity extends AppCompatActivity {
 
     private void openChat(long chatId, String title) {
         currentChatId = chatId;
-        prefs.edit().putLong(KEY_ACTIVE_CHAT, chatId).apply();
-        btnChatList.setText("▼ " + title);
+        inConversation = true;
+        tvActiveChatTitle.setText(title);
         messages.clear();
         messages.addAll(appDb.getMessages(chatId));
         chatAdapter.notifyDataSetChanged();
+        viewChatsList.setVisibility(View.GONE);
+        viewChatThread.setVisibility(View.VISIBLE);
         scrollToBottom();
     }
 
-    private void showChatsManagerDialog() {
-        final List<AppDatabase.ChatThread> chats = appDb.listChats();
-        String[] titles = new String[chats.size()];
-        for (int i = 0; i < chats.size(); i++) {
-            titles[i] = (chats.get(i).id == currentChatId ? "● " : "") + chats.get(i).title;
-        }
-        new AlertDialog.Builder(this)
-                .setTitle(i18n.t("Saved Chats (Tap to open)", "Chats Guardados (Toca para abrir)"))
-                .setItems(titles, new DialogInterface.OnClickListener() {
+    private void confirmDeleteChat(final AppDatabase.ChatThread thread) {
+        new TlamatiniDialog(this)
+                .setTitle(i18n.t("Delete Chat?", "¿Borrar Chat?"))
+                .setMessage(thread.title)
+                .setNegative(i18n.t("Cancel", "Cancelar"), null)
+                .setDestructive(i18n.t("Delete", "Borrar"), new TlamatiniDialog.OnClick() {
                     @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        AppDatabase.ChatThread chosen = chats.get(which);
-                        openChat(chosen.id, chosen.title);
-                    }
-                })
-                .setPositiveButton(i18n.t("+ New Chat", "+ Nuevo Chat"), new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int w) {
-                        startNewChat();
-                    }
-                })
-                .setNeutralButton(i18n.t("Rename", "Renombrar"), new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int w) {
-                        showRenameCurrentChatDialog();
-                    }
-                })
-                .setNegativeButton(i18n.t("Delete Current", "Borrar Actual"), new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int w) {
-                        appDb.deleteChat(currentChatId);
-                        loadOrCreateInitialChat();
+                    public void onClick(Dialog d) {
+                        appDb.deleteChat(thread.id);
+                        if (currentChatId == thread.id) currentChatId = -1;
+                        refreshChatsList();
                         toast(i18n.t("Chat deleted.", "Chat eliminado."));
                     }
                 })
                 .show();
     }
 
-    private void showRenameCurrentChatDialog() {
-        final EditText input = new EditText(this);
-        input.setHint(i18n.t("Chat title", "Nombre del chat"));
-        new AlertDialog.Builder(this)
-                .setTitle(i18n.t("Rename Chat", "Renombrar Chat"))
-                .setView(input)
-                .setPositiveButton(i18n.t("Save", "Guardar"), new DialogInterface.OnClickListener() {
+    private void showChatOptionsDialog(final AppDatabase.ChatThread thread) {
+        String[] opts = new String[]{
+                thread.pinned ? i18n.t("Unpin Chat", "Desfijar Chat") : i18n.t("Pin to Top", "Fijar Arriba"),
+                i18n.t("Rename Chat", "Renombrar Chat"),
+                i18n.t("Delete Chat", "Borrar Chat")
+        };
+        new TlamatiniDialog(this)
+                .setTitle(thread.title)
+                .setItems(opts, new TlamatiniDialog.OnItemClick() {
                     @Override
-                    public void onClick(DialogInterface d, int w) {
-                        String t = input.getText().toString().trim();
-                        if (t.length() > 0) {
-                            appDb.renameChat(currentChatId, t);
-                            btnChatList.setText("▼ " + t);
+                    public void onItemClick(Dialog d, int which) {
+                        if (which == 0) {
+                            appDb.setChatPinned(thread.id, !thread.pinned);
+                            refreshChatsList();
+                        } else if (which == 1) {
+                            showRenameChatDialog(thread);
+                        } else if (which == 2) {
+                            confirmDeleteChat(thread);
                         }
                     }
                 })
-                .setNegativeButton(i18n.t("Cancel", "Cancelar"), null)
+                .show();
+    }
+
+    private void showRenameChatDialog(final AppDatabase.ChatThread thread) {
+        final EditText input = makeDarkEditText(i18n.t("Chat title", "Nombre del chat"), thread.title);
+        new TlamatiniDialog(this)
+                .setTitle(i18n.t("Rename Chat", "Renombrar Chat"))
+                .setView(input)
+                .setNegative(i18n.t("Cancel", "Cancelar"), null)
+                .setPositive(i18n.t("Save", "Guardar"), new TlamatiniDialog.OnClick() {
+                    @Override
+                    public void onClick(Dialog d) {
+                        String t = input.getText().toString().trim();
+                        if (t.length() > 0) {
+                            appDb.renameChat(thread.id, t);
+                            refreshChatsList();
+                        }
+                    }
+                })
                 .show();
     }
 
     private void showMemoryDialog() {
         final List<AppDatabase.MemoryNote> notes = appDb.listMemories();
-        String[] items = new String[notes.size()];
-        for (int i = 0; i < notes.size(); i++) {
-            items[i] = "• " + notes.get(i).note + "  [×]";
-        }
-        AlertDialog.Builder b = new AlertDialog.Builder(this)
-                .setTitle(i18n.t("Long-Term Memory (Tap to delete)", "Memoria a Largo Plazo (Toca para borrar)"))
-                .setPositiveButton(i18n.t("+ Add Memory", "+ Agregar Memoria"), new DialogInterface.OnClickListener() {
+        TlamatiniDialog dlg = new TlamatiniDialog(this)
+                .setTitle(i18n.t("Long-Term Memory", "Memoria a Largo Plazo"))
+                .setNegative(i18n.t("Close", "Cerrar"), null)
+                .setPositive(i18n.t("+ Add Note", "+ Agregar Nota"), new TlamatiniDialog.OnClick() {
                     @Override
-                    public void onClick(DialogInterface d, int w) {
+                    public void onClick(Dialog d) {
                         showAddMemoryDialog();
                     }
-                })
-                .setNegativeButton(i18n.t("Close", "Cerrar"), null);
+                });
 
-        if (items.length == 0) {
-            b.setMessage(i18n.t(
-                    "No memory notes yet. Save preferences or facts (e.g. 'I play Green/Black Commander') so Tlamatini remembers them across all chats.",
-                    "Aún no hay notas de memoria. Guarda preferencias o datos (ej. 'Juego Commander Verde/Negro') para que Tlamatini los recuerde en todos los chats."
+        if (notes.isEmpty()) {
+            dlg.setMessage(i18n.t(
+                    "Save key facts (e.g. 'I play Green/Black Commander') so Tlamatini remembers them across all chats.",
+                    "Guarda datos clave (ej. 'Juego Commander Verde/Negro') para que Tlamatini los recuerde en todos los chats."
             ));
         } else {
-            b.setItems(items, new DialogInterface.OnClickListener() {
+            String[] items = new String[notes.size()];
+            for (int i = 0; i < notes.size(); i++) {
+                items[i] = "• " + notes.get(i).note + "   [×]";
+            }
+            dlg.setItems(items, new TlamatiniDialog.OnItemClick() {
                 @Override
-                public void onClick(DialogInterface d, int which) {
+                public void onItemClick(Dialog d, int which) {
                     appDb.deleteMemory(notes.get(which).id);
                     toast(i18n.t("Memory deleted.", "Memoria eliminada."));
                     showMemoryDialog();
                 }
             });
         }
-        b.show();
+        dlg.show();
     }
 
     private void showAddMemoryDialog() {
-        final EditText input = new EditText(this);
-        input.setHint(i18n.t("e.g., My favorite format is Commander", "ej., Mi formato favorito es Commander"));
-        new AlertDialog.Builder(this)
+        final EditText input = makeDarkEditText(
+                i18n.t("e.g., My favorite format is Commander", "ej., Mi formato favorito es Commander"), "");
+        new TlamatiniDialog(this)
                 .setTitle(i18n.t("Add Memory Note", "Agregar Nota de Memoria"))
                 .setView(input)
-                .setPositiveButton(i18n.t("Save", "Guardar"), new DialogInterface.OnClickListener() {
+                .setNegative(i18n.t("Cancel", "Cancelar"), null)
+                .setPositive(i18n.t("Save", "Guardar"), new TlamatiniDialog.OnClick() {
                     @Override
-                    public void onClick(DialogInterface d, int w) {
+                    public void onClick(Dialog d) {
                         String n = input.getText().toString().trim();
                         if (n.length() > 0) {
                             appDb.addMemory(n);
@@ -993,11 +1130,10 @@ public class MainActivity extends AppCompatActivity {
                         }
                     }
                 })
-                .setNegativeButton(i18n.t("Cancel", "Cancelar"), null)
                 .show();
     }
 
-    // ==================== CHAT SEND + STRICT MTG ANTI-HALLUCINATION ====================
+    // ==================== CHAT SEND + ANTI-HALLUCINATION + LIVE PROGRESS ====================
 
     private void sendMessage() {
         final String userText = etPrompt.getText().toString().trim();
@@ -1006,11 +1142,10 @@ public class MainActivity extends AppCompatActivity {
         etPrompt.setText("");
         hideKeyboard();
 
-        // Auto-title brand new chat from first user message
-        if (messages.size() <= 1) {
+        if (appDb.countUserMessages(currentChatId) == 0) {
             String autoTitle = userText.length() > 28 ? userText.substring(0, 28) + "…" : userText;
             appDb.renameChat(currentChatId, autoTitle);
-            btnChatList.setText("▼ " + autoTitle);
+            tvActiveChatTitle.setText(autoTitle);
         }
 
         ChatMessage userMsg = new ChatMessage(ChatMessage.ROLE_USER, userText);
@@ -1019,13 +1154,10 @@ public class MainActivity extends AppCompatActivity {
         chatAdapter.notifyDataSetChanged();
         scrollToBottom();
 
-        // Step 1: Check verified offline Scryfall MTG database FIRST!
+        // Check verified offline Scryfall MTG database FIRST!
         final List<MtgDatabase.Card> matchedCards = mtgDb.findCardsInPrompt(userText);
         final boolean isMtgAsk = MtgDatabase.looksLikeMtgQuery(userText);
 
-        // STRICT ZERO-HALLUCINATION RULE FOR MTG:
-        // If user asked about a specific MTG card/ruling that is NOT in our local Scryfall DB,
-        // block the AI from guessing and instruct them to update the internal MTG database.
         if (isMtgAsk && matchedCards.isEmpty()) {
             String notFound = i18n.mtgNotFoundMessage();
             ChatMessage replyMsg = new ChatMessage(ChatMessage.ROLE_ASSISTANT, notFound);
@@ -1036,7 +1168,6 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
 
-        // Build verified Scryfall card context block (shown verbatim to user + grounded into AI)
         final StringBuilder verifiedHeader = new StringBuilder();
         final StringBuilder verifiedContextForAi = new StringBuilder();
         if (!matchedCards.isEmpty()) {
@@ -1054,13 +1185,12 @@ public class MainActivity extends AppCompatActivity {
             }
         }
 
-        // If AI is unloaded (e.g. user pressed Free RAM), still deliver verified MTG data instantly!
         if (!engine.nativeIsLoaded()) {
             String outText = verifiedHeader.length() > 0
                     ? verifiedHeader.toString().trim()
                     : i18n.t(
-                            "AI model is currently unloaded to save RAM. Tap 'Load AI' above or in Settings to chat.",
-                            "El modelo IA está descargado para ahorrar RAM. Toca 'Cargar IA' arriba o en Ajustes para chatear."
+                            "AI model is unloaded to save RAM. Go to Settings → Reload AI Model to chat.",
+                            "El modelo IA está descargado para ahorrar RAM. Ve a Ajustes → Recargar Modelo IA para chatear."
                     );
             ChatMessage replyMsg = new ChatMessage(ChatMessage.ROLE_ASSISTANT, outText);
             replyMsg.id = appDb.addMessage(currentChatId, ChatMessage.ROLE_ASSISTANT, outText);
@@ -1070,10 +1200,9 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
 
-        final String prefixText = verifiedHeader.length() > 0
-                ? verifiedHeader.toString() + "———\n"
-                : "";
-        final ChatMessage assistantMsg = new ChatMessage(ChatMessage.ROLE_ASSISTANT, prefixText);
+        final String prefixText = verifiedHeader.length() > 0 ? verifiedHeader.toString() + "———\n" : "";
+        final String thinkingPlaceholder = prefixText + i18n.t("Reading prompt…", "Leyendo mensaje…");
+        final ChatMessage assistantMsg = new ChatMessage(ChatMessage.ROLE_ASSISTANT, thinkingPlaceholder);
         assistantMsg.id = appDb.addMessage(currentChatId, ChatMessage.ROLE_ASSISTANT, prefixText);
         messages.add(assistantMsg);
         chatAdapter.notifyDataSetChanged();
@@ -1082,12 +1211,13 @@ public class MainActivity extends AppCompatActivity {
         final String fullPrompt = buildChatMlPrompt(verifiedContextForAi.toString());
         isGenerating = true;
         updateSendControls();
-        setStatus(i18n.t("Thinking offline...", "Pensando sin conexión..."));
+        setStatus(i18n.t("● Thinking offline...", "● Pensando sin conexión..."));
 
         new Thread(new Runnable() {
             @Override
             public void run() {
                 final StringBuilder reply = new StringBuilder(prefixText);
+                final boolean[] gotFirstToken = new boolean[]{false};
                 final long startMs = System.currentTimeMillis();
                 int count = -99;
                 String crashError = null;
@@ -1103,6 +1233,7 @@ public class MainActivity extends AppCompatActivity {
                             new LlamaEngine.TokenCallback() {
                                 @Override
                                 public void onToken(String token) {
+                                    gotFirstToken[0] = true;
                                     reply.append(token);
                                     final String current = reply.toString();
                                     runOnUiThread(new Runnable() {
@@ -1116,8 +1247,17 @@ public class MainActivity extends AppCompatActivity {
                                 }
 
                                 @Override
-                                public void onStatus(String status) {
-                                    setStatus(status);
+                                public void onStatus(final String status) {
+                                    setStatus("● " + status);
+                                    if (!gotFirstToken[0]) {
+                                        runOnUiThread(new Runnable() {
+                                            @Override
+                                            public void run() {
+                                                assistantMsg.text = prefixText + status;
+                                                chatAdapter.notifyDataSetChanged();
+                                            }
+                                        });
+                                    }
                                 }
                             }
                     );
@@ -1153,9 +1293,9 @@ public class MainActivity extends AppCompatActivity {
 
                 if (count >= 0 && crashError == null) {
                     double tps = (double) count / (double) elapsedSec;
-                    setStatus(String.format(Locale.US, "OFFLINE • %d tok (%.1f tok/s)", count, tps));
+                    setStatus(String.format(Locale.US, "● Offline • %d tok (%.1f tok/s)", count, tps));
                 } else {
-                    setStatus(i18n.t("Generation error", "Error al generar"));
+                    setStatus(i18n.t("● Generation error", "● Error al generar"));
                 }
             }
         }).start();
@@ -1164,12 +1304,15 @@ public class MainActivity extends AppCompatActivity {
     private String buildChatMlPrompt(String verifiedMtgContext) {
         StringBuilder sb = new StringBuilder();
         sb.append("<|im_start|>system\n");
-        String effectiveSys = (systemPrompt != null && systemPrompt.trim().length() > 0)
+        String baseSys = (systemPrompt != null && systemPrompt.trim().length() > 0)
                 ? systemPrompt.trim()
                 : i18n.defaultSystemPrompt();
-        sb.append(effectiveSys);
+        sb.append(baseSys);
 
-        // Inject concise long-term memory notes
+        if (extraPrompt != null && extraPrompt.trim().length() > 0) {
+            sb.append("\n").append(extraPrompt.trim());
+        }
+
         List<AppDatabase.MemoryNote> mems = appDb.listMemories();
         if (!mems.isEmpty()) {
             sb.append("\nMemory:");
@@ -1179,13 +1322,11 @@ public class MainActivity extends AppCompatActivity {
             }
         }
 
-        // Inject verified Scryfall card text when present
         if (verifiedMtgContext != null && verifiedMtgContext.length() > 0) {
             sb.append("\nMTG DB:\n").append(verifiedMtgContext);
         }
         sb.append("<|im_end|>\n");
 
-        // Keep last 3 messages max & skip the welcome tip so "hello" prefills fast
         int startIdx = Math.max(0, messages.size() - 4);
         for (int i = startIdx; i < messages.size() - 1; i++) {
             ChatMessage m = messages.get(i);
@@ -1194,9 +1335,7 @@ public class MainActivity extends AppCompatActivity {
                     (txt.startsWith("Tlamatini Ready") || txt.startsWith("Tlamatini Listo"))) {
                 continue;
             }
-            if (txt.length() > 220) {
-                txt = txt.substring(0, 220);
-            }
+            if (txt.length() > 220) txt = txt.substring(0, 220);
             if (m.role == ChatMessage.ROLE_USER) {
                 sb.append("<|im_start|>user\n").append(txt).append("<|im_end|>\n");
             } else if (txt.length() > 0) {
@@ -1207,23 +1346,31 @@ public class MainActivity extends AppCompatActivity {
         return sb.toString();
     }
 
-    // ==================== MTG TAB ====================
+    // ==================== MTG TAB (LIVE SEARCH-AS-YOU-TYPE) ====================
+
+    private void scheduleMtgSearch() {
+        if (pendingMtgSearch != null) uiHandler.removeCallbacks(pendingMtgSearch);
+        pendingMtgSearch = new Runnable() {
+            @Override
+            public void run() {
+                runMtgSearch();
+            }
+        };
+        uiHandler.postDelayed(pendingMtgSearch, 250);
+    }
 
     private void refreshMtgInfoLabels() {
         if (mtgDb == null) return;
         MtgDatabase.DbStats st = mtgDb.getStats();
         String info = i18n.t(
-                "Internal Scryfall DB: " + st.cardCount + " cards • " + st.rulingCount + " rulings (Updated: " + st.updatedAt + ")",
-                "Base Scryfall Interna: " + st.cardCount + " cartas • " + st.rulingCount + " reglas (Act.: " + st.updatedAt + ")"
+                st.cardCount + " cards • " + st.rulingCount + " rulings (Updated: " + st.updatedAt + ")",
+                st.cardCount + " cartas • " + st.rulingCount + " reglas (Act.: " + st.updatedAt + ")"
         );
         tvSettingsMtgInfo.setText(info);
-        if (tvMtgStatus.getText().length() == 0) {
-            tvMtgStatus.setText(info);
-        }
+        if (tvMtgStatus.getText().length() == 0) tvMtgStatus.setText(info);
     }
 
     private void runMtgSearch() {
-        hideKeyboard();
         final String query = etMtgSearch.getText().toString().trim();
         final String fmt = spMtgFormat.getSelectedItem() != null ? spMtgFormat.getSelectedItem().toString() : "All";
         final String col = spMtgColor.getSelectedItem() != null ? spMtgColor.getSelectedItem().toString() : "ALL";
@@ -1236,13 +1383,8 @@ public class MainActivity extends AppCompatActivity {
                     @Override
                     public void run() {
                         mtgResults.clear();
-                        mtgDisplayList.clear();
                         mtgResults.addAll(found);
-                        for (MtgDatabase.Card c : found) {
-                            String line = c.name + (c.manaCost.length() > 0 ? "  " + c.manaCost : "") + "\n" + c.typeLine;
-                            mtgDisplayList.add(line);
-                        }
-                        mtgListAdapter.notifyDataSetChanged();
+                        mtgCardAdapter.notifyDataSetChanged();
                         if (found.isEmpty() && query.length() > 0) {
                             tvMtgStatus.setText(i18n.mtgNotFoundMessage());
                         } else {
@@ -1262,38 +1404,32 @@ public class MainActivity extends AppCompatActivity {
         final List<MtgDatabase.Ruling> rulings = mtgDb.getRulings(card.oracleId);
         final String fullText = card.formatCardSummary(rulings);
 
-        ScrollView sv = new ScrollView(this);
-        TextView tv = new TextView(this);
-        tv.setPadding(24, 18, 24, 18);
-        tv.setText(fullText);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSizeSp);
-        tv.setTextColor(Color.parseColor("#F0F4F8"));
-        sv.addView(tv);
-
-        new AlertDialog.Builder(this)
+        new TlamatiniDialog(this)
                 .setTitle(card.name)
-                .setView(sv)
-                .setPositiveButton(i18n.t("+ Add to Deck", "+ Agregar al Mazo"), new DialogInterface.OnClickListener() {
+                .setMessage(fullText)
+                .setNegative(i18n.t("Ask AI", "Preguntar IA"), new TlamatiniDialog.OnClick() {
                     @Override
-                    public void onClick(DialogInterface d, int w) {
-                        addCardToActiveOrChooseDeck(card.name);
-                    }
-                })
-                .setNeutralButton(i18n.t("Copy", "Copiar"), new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int w) {
-                        copyToClipboard(fullText);
-                        toast(i18n.t("Card & rulings copied!", "¡Carta y reglas copiadas!"));
-                    }
-                })
-                .setNegativeButton(i18n.t("Ask AI", "Preguntar IA"), new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int w) {
+                    public void onClick(Dialog d) {
                         selectTab(TAB_CHATS);
+                        if (!inConversation) startNewChat();
                         etPrompt.setText(i18n.t(
                                 "Explain \"" + card.name + "\" and how to play it",
                                 "Explica \"" + card.name + "\" y cómo jugarla"
                         ));
+                        etPrompt.setSelection(etPrompt.getText().length());
+                    }
+                })
+                .setNeutral(i18n.t("Copy", "Copiar"), new TlamatiniDialog.OnClick() {
+                    @Override
+                    public void onClick(Dialog d) {
+                        copyToClipboard(fullText);
+                        toast(i18n.t("Card & rulings copied!", "¡Carta y reglas copiadas!"));
+                    }
+                })
+                .setPositive(i18n.t("+ Deck", "+ Mazo"), new TlamatiniDialog.OnClick() {
+                    @Override
+                    public void onClick(Dialog d) {
+                        addCardToActiveOrChooseDeck(card.name);
                     }
                 })
                 .show();
@@ -1304,19 +1440,19 @@ public class MainActivity extends AppCompatActivity {
             toast(i18n.t("Update already running...", "Actualización en curso..."));
             return;
         }
-        new AlertDialog.Builder(this)
-                .setTitle(i18n.t("Update MTG Database Online?", "¿Actualizar Base MTG por Internet?"))
+        new TlamatiniDialog(this)
+                .setTitle(i18n.t("Update MTG Database?", "¿Actualizar Base MTG?"))
                 .setMessage(i18n.t(
                         "Connects to Scryfall official API now to download the latest Oracle Cards & Rulings (~30 MB). Takes 1–3 minutes.",
-                        "Se conectará ahora a la API oficial de Scryfall para descargar las últimas cartas y reglas (~30 MB). Toma 1–3 minutos."
+                        "Se conectará a la API oficial de Scryfall para descargar las últimas cartas y reglas (~30 MB). Toma 1–3 minutos."
                 ))
-                .setPositiveButton(i18n.t("Update Now", "Actualizar Ahora"), new DialogInterface.OnClickListener() {
+                .setNegative(i18n.t("Cancel", "Cancelar"), null)
+                .setPositive(i18n.t("Update Now", "Actualizar"), new TlamatiniDialog.OnClick() {
                     @Override
-                    public void onClick(DialogInterface d, int w) {
+                    public void onClick(Dialog d) {
                         runOnlineMtgUpdate();
                     }
                 })
-                .setNegativeButton(i18n.t("Cancel", "Cancelar"), null)
                 .show();
     }
 
@@ -1331,7 +1467,7 @@ public class MainActivity extends AppCompatActivity {
                         runOnUiThread(new Runnable() {
                             @Override
                             public void run() {
-                                tvStatus.setText("MTG: " + status);
+                                tvStatus.setText("● MTG: " + status);
                                 tvMtgStatus.setText(status);
                                 tvSettingsMtgInfo.setText(status);
                             }
@@ -1353,7 +1489,7 @@ public class MainActivity extends AppCompatActivity {
         }).start();
     }
 
-    // ==================== DECK BUILDER TAB ====================
+    // ==================== DECK BUILDER (WITH STATS, MANA CURVE, QUICK ADD & AI ANALYZE) ====================
 
     private void refreshDeckView() {
         if (appDb == null) return;
@@ -1361,54 +1497,68 @@ public class MainActivity extends AppCompatActivity {
         long savedDeck = prefs.getLong(KEY_ACTIVE_DECK, -1);
         AppDatabase.Deck active = null;
         for (AppDatabase.Deck d : decks) {
-            if (d.id == savedDeck) {
-                active = d;
-                break;
-            }
+            if (d.id == savedDeck) { active = d; break; }
         }
-        if (active == null && !decks.isEmpty()) {
-            active = decks.get(0);
-        }
+        if (active == null && !decks.isEmpty()) active = decks.get(0);
+
         if (active == null) {
             currentDeckId = -1;
             btnSelectDeck.setText(i18n.t("No Deck (Tap + Deck)", "Sin Mazo (Toca + Mazo)"));
-            tvDeckSummary.setText(i18n.t("Create a deck to get verified suggestions & build offline.", "Crea un mazo para recibir sugerencias verificadas sin internet."));
+            tvDeckSummary.setText(i18n.t("Create a deck to track cards & mana curve offline.", "Crea un mazo para ver cartas y curva de maná sin internet."));
+            tvDeckCurve.setText("");
             currentDeckCards.clear();
-            deckDisplayList.clear();
-            deckListAdapter.notifyDataSetChanged();
+            deckCardAdapter.notifyDataSetChanged();
             return;
         }
         currentDeckId = active.id;
         prefs.edit().putLong(KEY_ACTIVE_DECK, currentDeckId).apply();
         btnSelectDeck.setText("▼ " + active.name);
-        tvDeckSummary.setText(active.format.toUpperCase(Locale.US) + " • " + active.colors + " • "
-                + active.totalCards + " " + i18n.t("cards", "cartas"));
 
         currentDeckCards.clear();
         currentDeckCards.addAll(appDb.getDeckCards(currentDeckId));
-        deckDisplayList.clear();
-        for (AppDatabase.DeckEntry e : currentDeckCards) {
-            deckDisplayList.add(e.qty + "x  " + e.cardName);
+        deckCardAdapter.notifyDataSetChanged();
+
+        // Compute Lands / Creatures / Spells + Mana Curve directly from mtg.db
+        int lands = 0, creatures = 0, spells = 0;
+        int[] curve = new int[7]; // 0..6+
+        if (mtgDb != null && mtgDb.isReady()) {
+            for (AppDatabase.DeckEntry e : currentDeckCards) {
+                MtgDatabase.Card c = mtgDb.findExactByName(e.cardName);
+                if (c == null) continue;
+                String tl = c.typeLine != null ? c.typeLine.toLowerCase(Locale.US) : "";
+                if (tl.contains("land")) {
+                    lands += e.qty;
+                } else {
+                    if (tl.contains("creature")) creatures += e.qty;
+                    else spells += e.qty;
+                    int cmcIdx = Math.max(0, Math.min(6, (int) Math.round(c.cmc)));
+                    curve[cmcIdx] += e.qty;
+                }
+            }
         }
-        deckListAdapter.notifyDataSetChanged();
+        tvDeckSummary.setText(active.format.toUpperCase(Locale.US) + " • " + active.colors + " • "
+                + active.totalCards + " " + i18n.t("cards", "cartas")
+                + "  (" + i18n.t("Lands ", "Tierras ") + lands
+                + " | " + i18n.t("Creatures ", "Criaturas ") + creatures
+                + " | " + i18n.t("Spells ", "Hechizos ") + spells + ")");
+        tvDeckCurve.setText(i18n.t("Mana Curve: ", "Curva Maná: ")
+                + "0:" + curve[0] + "  1:" + curve[1] + "  2:" + curve[2]
+                + "  3:" + curve[3] + "  4:" + curve[4] + "  5:" + curve[5] + "  6+:" + curve[6]);
     }
 
     private void showDeckPickerDialog() {
         final List<AppDatabase.Deck> decks = appDb.listDecks();
-        if (decks.isEmpty()) {
-            showCreateDeckDialog();
-            return;
-        }
+        if (decks.isEmpty()) { showCreateDeckDialog(); return; }
         String[] names = new String[decks.size()];
         for (int i = 0; i < decks.size(); i++) {
             AppDatabase.Deck d = decks.get(i);
             names[i] = d.name + " (" + d.format + ", " + d.colors + ", " + d.totalCards + ")";
         }
-        new AlertDialog.Builder(this)
+        new TlamatiniDialog(this)
                 .setTitle(i18n.t("Select Deck", "Seleccionar Mazo"))
-                .setItems(names, new DialogInterface.OnClickListener() {
+                .setItems(names, new TlamatiniDialog.OnItemClick() {
                     @Override
-                    public void onClick(DialogInterface dialog, int which) {
+                    public void onItemClick(Dialog d, int which) {
                         prefs.edit().putLong(KEY_ACTIVE_DECK, decks.get(which).id).apply();
                         refreshDeckView();
                     }
@@ -1419,28 +1569,31 @@ public class MainActivity extends AppCompatActivity {
     private void showCreateDeckDialog() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(24, 16, 24, 8);
 
-        final EditText etName = new EditText(this);
-        etName.setHint(i18n.t("Deck Name", "Nombre del Mazo"));
+        final EditText etName = makeDarkEditText(i18n.t("Deck Name", "Nombre del Mazo"), "");
         box.addView(etName);
 
         final Spinner spFmt = new Spinner(this);
         final String[] fmts = new String[]{"commander", "standard", "modern", "pioneer", "pauper", "legacy", "vintage"};
         spFmt.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, fmts));
+        spFmt.setBackgroundResource(R.drawable.bg_input);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(40));
+        slp.topMargin = dp(8);
+        slp.bottomMargin = dp(8);
+        spFmt.setLayoutParams(slp);
         box.addView(spFmt);
 
-        final EditText etColors = new EditText(this);
-        etColors.setHint(i18n.t("Colors e.g. BG, UR, WUBRG", "Colores ej. BG, UR, WUBRG"));
-        etColors.setText("BG");
+        final EditText etColors = makeDarkEditText(i18n.t("Colors e.g. BG, UR, WUBRG", "Colores ej. BG, UR, WUBRG"), "BG");
         box.addView(etColors);
 
-        new AlertDialog.Builder(this)
+        new TlamatiniDialog(this)
                 .setTitle(i18n.t("Create New Deck", "Crear Nuevo Mazo"))
                 .setView(box)
-                .setPositiveButton(i18n.t("Create", "Crear"), new DialogInterface.OnClickListener() {
+                .setNegative(i18n.t("Cancel", "Cancelar"), null)
+                .setPositive(i18n.t("Create", "Crear"), new TlamatiniDialog.OnClick() {
                     @Override
-                    public void onClick(DialogInterface d, int w) {
+                    public void onClick(Dialog d) {
                         String name = etName.getText().toString().trim();
                         if (name.length() == 0) name = "My Deck";
                         String fmt = spFmt.getSelectedItem().toString();
@@ -1451,7 +1604,44 @@ public class MainActivity extends AppCompatActivity {
                         refreshDeckView();
                     }
                 })
-                .setNegativeButton(i18n.t("Cancel", "Cancelar"), null)
+                .show();
+    }
+
+    private void showQuickAddCardToDeckDialog() {
+        if (currentDeckId <= 0) { showCreateDeckDialog(); return; }
+        final EditText input = makeDarkEditText(i18n.t("Type MTG card name...", "Escribe nombre de carta MTG..."), "");
+        new TlamatiniDialog(this)
+                .setTitle(i18n.t("Add Verified Card to Deck", "Agregar Carta Verificada"))
+                .setView(input)
+                .setNegative(i18n.t("Cancel", "Cancelar"), null)
+                .setPositive(i18n.t("Search", "Buscar"), new TlamatiniDialog.OnClick() {
+                    @Override
+                    public void onClick(Dialog d) {
+                        String q = input.getText().toString().trim();
+                        if (q.length() == 0) return;
+                        final List<MtgDatabase.Card> matches = mtgDb.searchCards(q, "All", "ALL", 20);
+                        if (matches.isEmpty()) {
+                            toast(i18n.mtgNotFoundMessage());
+                            return;
+                        }
+                        String[] labels = new String[matches.size()];
+                        for (int i = 0; i < matches.size(); i++) {
+                            labels[i] = matches.get(i).name + "  " + matches.get(i).manaCost;
+                        }
+                        new TlamatiniDialog(MainActivity.this)
+                                .setTitle(i18n.t("Tap card to add (+1)", "Toca para agregar (+1)"))
+                                .setItems(labels, new TlamatiniDialog.OnItemClick() {
+                                    @Override
+                                    public void onItemClick(Dialog d2, int which) {
+                                        appDb.addCardToDeck(currentDeckId, matches.get(which).name, 1);
+                                        refreshDeckView();
+                                        toast(i18n.t("Added: ", "Agregada: ") + matches.get(which).name);
+                                    }
+                                })
+                                .setNegative(i18n.t("Close", "Cerrar"), null)
+                                .show();
+                    }
+                })
                 .show();
     }
 
@@ -1466,39 +1656,8 @@ public class MainActivity extends AppCompatActivity {
         toast(i18n.t("Added to deck: ", "Agregada al mazo: ") + cardName);
     }
 
-    private void showDeckCardActionDialog(final AppDatabase.DeckEntry entry) {
-        String[] opts = new String[]{
-                i18n.t("View Card & Rulings", "Ver Carta y Reglas"),
-                i18n.t("+1 Copy", "+1 Copia"),
-                i18n.t("-1 Copy (Remove)", "-1 Copia (Quitar)")
-        };
-        new AlertDialog.Builder(this)
-                .setTitle(entry.qty + "x " + entry.cardName)
-                .setItems(opts, new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int which) {
-                        if (which == 0) {
-                            MtgDatabase.Card c = mtgDb.findExactByName(entry.cardName);
-                            if (c != null) showMtgCardDialog(c);
-                            else toast(i18n.mtgNotFoundMessage());
-                        } else if (which == 1) {
-                            appDb.addCardToDeck(currentDeckId, entry.cardName, 1);
-                            refreshDeckView();
-                        } else if (which == 2) {
-                            appDb.addCardToDeck(currentDeckId, entry.cardName, -1);
-                            refreshDeckView();
-                        }
-                    }
-                })
-                .show();
-    }
-
     private void showDeckSuggestDialog() {
-        if (currentDeckId <= 0) {
-            toast(i18n.t("Create a deck first!", "¡Crea un mazo primero!"));
-            showCreateDeckDialog();
-            return;
-        }
+        if (currentDeckId <= 0) { showCreateDeckDialog(); return; }
         AppDatabase.Deck active = null;
         for (AppDatabase.Deck d : appDb.listDecks()) {
             if (d.id == currentDeckId) { active = d; break; }
@@ -1516,62 +1675,70 @@ public class MainActivity extends AppCompatActivity {
                 i18n.t("Counterspells", "Contrahechizos"),
                 i18n.t("Board Wipes", "Limpia-Mesas")
         };
-        new AlertDialog.Builder(this)
-                .setTitle(i18n.t("Verified DB Suggestions (" + targetDeck.format + " / " + targetDeck.colors + ")",
-                        "Sugerencias Verificadas (" + targetDeck.format + " / " + targetDeck.colors + ")"))
-                .setItems(labels, new DialogInterface.OnClickListener() {
+        new TlamatiniDialog(this)
+                .setTitle(i18n.t("Verified Suggestions (" + targetDeck.format + ")", "Sugerencias Verificadas (" + targetDeck.format + ")"))
+                .setItems(labels, new TlamatiniDialog.OnItemClick() {
                     @Override
-                    public void onClick(DialogInterface d, int which) {
+                    public void onItemClick(Dialog d, int which) {
                         final List<MtgDatabase.Card> picks = mtgDb.suggestCardsForDeck(
                                 targetDeck.format, targetDeck.colors, roles[which], 25
                         );
-                        if (picks.isEmpty()) {
-                            toast(i18n.mtgNotFoundMessage());
-                            return;
-                        }
+                        if (picks.isEmpty()) { toast(i18n.mtgNotFoundMessage()); return; }
                         String[] cardLabels = new String[picks.size()];
                         for (int i = 0; i < picks.size(); i++) {
                             MtgDatabase.Card c = picks.get(i);
                             cardLabels[i] = c.name + " " + c.manaCost + " — " + c.typeLine;
                         }
-                        new AlertDialog.Builder(MainActivity.this)
-                                .setTitle(i18n.t("Tap card to add (+1)", "Toca carta para agregar (+1)"))
-                                .setItems(cardLabels, new DialogInterface.OnClickListener() {
+                        new TlamatiniDialog(MainActivity.this)
+                                .setTitle(i18n.t("Tap card to add (+1)", "Toca para agregar (+1)"))
+                                .setItems(cardLabels, new TlamatiniDialog.OnItemClick() {
                                     @Override
-                                    public void onClick(DialogInterface d2, int idx) {
+                                    public void onItemClick(Dialog d2, int idx) {
                                         appDb.addCardToDeck(currentDeckId, picks.get(idx).name, 1);
                                         refreshDeckView();
                                         toast(i18n.t("Added: ", "Agregada: ") + picks.get(idx).name);
                                     }
                                 })
-                                .setNegativeButton(i18n.t("Close", "Cerrar"), null)
+                                .setNegative(i18n.t("Close", "Cerrar"), null)
                                 .show();
                     }
                 })
                 .show();
     }
 
-    // Extra #2: Plain-Text Decklist Import / Export
-    private void showImportDecklistDialog() {
-        if (currentDeckId <= 0) {
-            showCreateDeckDialog();
+    private void analyzeDeckWithAi() {
+        if (currentDeckCards.isEmpty()) {
+            toast(i18n.t("Add cards to your deck first.", "Agrega cartas a tu mazo primero."));
             return;
         }
-        final EditText input = new EditText(this);
+        StringBuilder sb = new StringBuilder();
+        sb.append(i18n.t("Give strategy tips for my deck: ", "Dame consejos de estrategia para mi mazo: "));
+        int max = Math.min(currentDeckCards.size(), 12);
+        for (int i = 0; i < max; i++) {
+            if (i > 0) sb.append(", ");
+            sb.append(currentDeckCards.get(i).qty).append("x ").append(currentDeckCards.get(i).cardName);
+        }
+        selectTab(TAB_CHATS);
+        startNewChat();
+        etPrompt.setText(sb.toString());
+        etPrompt.setSelection(etPrompt.getText().length());
+    }
+
+    private void showImportDecklistDialog() {
+        if (currentDeckId <= 0) { showCreateDeckDialog(); return; }
+        final EditText input = makeDarkEditText("1 Sol Ring\n1 Rhystic Study\n4 Lightning Bolt", "");
         input.setMinLines(5);
         input.setGravity(Gravity.TOP | Gravity.START);
-        input.setHint("1 Sol Ring\n1 Rhystic Study\n4 Lightning Bolt");
-        new AlertDialog.Builder(this)
+        new TlamatiniDialog(this)
                 .setTitle(i18n.t("Import Plain-Text Decklist", "Importar Lista de Mazo"))
                 .setView(input)
-                .setPositiveButton(i18n.t("Import & Verify", "Importar y Verificar"), new DialogInterface.OnClickListener() {
+                .setNegative(i18n.t("Cancel", "Cancelar"), null)
+                .setPositive(i18n.t("Import & Verify", "Importar"), new TlamatiniDialog.OnClick() {
                     @Override
-                    public void onClick(DialogInterface d, int w) {
-                        String raw = input.getText().toString();
-                        String[] lines = raw.split("\\r?\\n");
+                    public void onClick(Dialog d) {
+                        String[] lines = input.getText().toString().split("\\r?\\n");
                         Pattern p = Pattern.compile("^(\\d+)x?\\s+(.+)$");
-                        int added = 0;
-                        int missing = 0;
+                        int added = 0, missing = 0;
                         for (String line : lines) {
                             line = line.trim();
                             if (line.length() == 0 || line.startsWith("//") || line.startsWith("#")) continue;
@@ -1591,14 +1758,12 @@ public class MainActivity extends AppCompatActivity {
                             }
                         }
                         refreshDeckView();
-                        String msg = i18n.t(
-                                "Imported " + added + " verified cards." + (missing > 0 ? " (" + missing + " not found in internal DB)" : ""),
-                                "Importadas " + added + " cartas verificadas." + (missing > 0 ? " (" + missing + " no encontradas en DB interna)" : "")
-                        );
-                        toast(msg);
+                        toast(i18n.t(
+                                "Imported " + added + " verified cards" + (missing > 0 ? " (" + missing + " not in DB)" : ""),
+                                "Importadas " + added + " cartas verificadas" + (missing > 0 ? " (" + missing + " no encontradas)" : "")
+                        ));
                     }
                 })
-                .setNegativeButton(i18n.t("Cancel", "Cancelar"), null)
                 .show();
     }
 
@@ -1608,29 +1773,43 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         StringBuilder sb = new StringBuilder();
-        for (AppDatabase.DeckEntry e : currentDeckCards) {
-            sb.append(e.qty).append(" ").append(e.cardName).append("\n");
-        }
+        for (AppDatabase.DeckEntry e : currentDeckCards) sb.append(e.qty).append(" ").append(e.cardName).append("\n");
         copyToClipboard(sb.toString().trim());
         toast(i18n.t("Decklist copied!", "¡Lista del mazo copiada!"));
     }
 
     private void confirmDeleteCurrentDeck() {
         if (currentDeckId <= 0) return;
-        new AlertDialog.Builder(this)
+        new TlamatiniDialog(this)
                 .setTitle(i18n.t("Delete Deck?", "¿Borrar Mazo?"))
-                .setPositiveButton(i18n.t("Delete", "Borrar"), new DialogInterface.OnClickListener() {
+                .setNegative(i18n.t("Cancel", "Cancelar"), null)
+                .setDestructive(i18n.t("Delete", "Borrar"), new TlamatiniDialog.OnClick() {
                     @Override
-                    public void onClick(DialogInterface d, int w) {
+                    public void onClick(Dialog d) {
                         appDb.deleteDeck(currentDeckId);
                         refreshDeckView();
                     }
                 })
-                .setNegativeButton(i18n.t("Cancel", "Cancelar"), null)
                 .show();
     }
 
-    // ==================== EXTRA #3: LIFE COUNTER & DICE ====================
+    // ==================== LIFE COUNTER (KEEP AWAKE + MANA TINTED CARDS) ====================
+
+    private void updateKeepAwakeFlag() {
+        if (lifeKeepAwake && currentTab == TAB_LIFE) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } else {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
+    }
+
+    private void updateLifeAwakeButton() {
+        btnLifeAwake.setText(lifeKeepAwake
+                ? i18n.t("Awake: ON", "Pantalla: ON")
+                : i18n.t("Awake: Off", "Pantalla: Off"));
+        btnLifeAwake.setBackgroundResource(lifeKeepAwake ? R.drawable.bg_chip_jade : R.drawable.bg_chip);
+        btnLifeAwake.setTextColor(Color.parseColor(lifeKeepAwake ? "#2ECC71" : "#9AAAB8"));
+    }
 
     private void resetLifeTotals() {
         for (int i = 0; i < 4; i++) {
@@ -1643,6 +1822,17 @@ public class MainActivity extends AppCompatActivity {
         renderLifePlayers();
     }
 
+    private int getPlayerTint(int colorIdx) {
+        switch (colorIdx) {
+            case 1: return Color.parseColor("#2A2820"); // White tint
+            case 2: return Color.parseColor("#162333"); // Blue tint
+            case 3: return Color.parseColor("#221A2B"); // Black tint
+            case 4: return Color.parseColor("#2E1919"); // Red tint
+            case 5: return Color.parseColor("#152920"); // Green tint
+            default: return Color.parseColor("#171F26"); // Obsidian
+        }
+    }
+
     private void renderLifePlayers() {
         if (containerPlayers == null) return;
         containerPlayers.removeAllViews();
@@ -1650,19 +1840,39 @@ public class MainActivity extends AppCompatActivity {
             final int idx = i;
             LinearLayout card = new LinearLayout(this);
             card.setOrientation(LinearLayout.VERTICAL);
-            card.setBackgroundResource(R.drawable.bg_card);
-            card.setPadding(16, 12, 16, 12);
+            card.setBackgroundColor(getPlayerTint(playerColors[idx]));
+            card.setPadding(dp(14), dp(12), dp(14), dp(12));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            lp.setMargins(0, 0, 0, 10);
+            lp.bottomMargin = dp(10);
             card.setLayoutParams(lp);
 
-            TextView title = new TextView(this);
-            title.setText(i18n.t("Player ", "Jugador ") + (idx + 1) + "   •   "
-                    + i18n.t("Life: ", "Vida: ") + playerLife[idx]);
-            title.setTextColor(Color.parseColor("#2ECC71"));
-            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f);
-            card.addView(title);
+            LinearLayout topRow = new LinearLayout(this);
+            topRow.setOrientation(LinearLayout.HORIZONTAL);
+            topRow.setGravity(Gravity.CENTER_VERTICAL);
+
+            TextView tvName = new TextView(this);
+            tvName.setText(playerNames[idx] + " ✎");
+            tvName.setTextColor(Color.parseColor("#D4AF37"));
+            tvName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+            tvName.setTypeface(null, android.graphics.Typeface.BOLD);
+            tvName.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            tvName.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    showEditPlayerDialog(idx);
+                }
+            });
+
+            TextView tvLife = new TextView(this);
+            tvLife.setText(String.valueOf(playerLife[idx]));
+            tvLife.setTextColor(Color.parseColor("#2ECC71"));
+            tvLife.setTextSize(TypedValue.COMPLEX_UNIT_SP, 30f);
+            tvLife.setTypeface(null, android.graphics.Typeface.BOLD);
+
+            topRow.addView(tvName);
+            topRow.addView(tvLife);
+            card.addView(topRow);
 
             LinearLayout lifeRow = new LinearLayout(this);
             lifeRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -1670,17 +1880,13 @@ public class MainActivity extends AppCompatActivity {
             for (final int d : deltas) {
                 Button b = new Button(this);
                 b.setText(d > 0 ? ("+" + d) : String.valueOf(d));
-                b.setTextColor(Color.parseColor("#F0F4F8"));
-                b.setBackgroundResource(R.drawable.bg_chip);
-                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, 96, 1f);
-                blp.setMargins(4, 8, 4, 4);
+                b.setTextColor(Color.parseColor(d > 0 ? "#2ECC71" : "#F2F5F8"));
+                b.setBackgroundResource(d > 0 ? R.drawable.bg_chip_jade : R.drawable.bg_chip);
+                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+                blp.setMargins(dp(3), dp(8), dp(3), dp(4));
                 b.setLayoutParams(blp);
                 b.setOnClickListener(new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        playerLife[idx] += d;
-                        renderLifePlayers();
-                    }
+                    @Override public void onClick(View v) { playerLife[idx] += d; renderLifePlayers(); }
                 });
                 lifeRow.addView(b);
             }
@@ -1688,25 +1894,64 @@ public class MainActivity extends AppCompatActivity {
 
             LinearLayout subRow = new LinearLayout(this);
             subRow.setOrientation(LinearLayout.HORIZONTAL);
-            subRow.setGravity(Gravity.CENTER_VERTICAL);
+            Button bCmdM = makeMiniBtn("Cmdr −");
+            bCmdM.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { playerCmdr[idx] = Math.max(0, playerCmdr[idx] - 1); renderLifePlayers(); } });
+            Button bCmdP = makeMiniBtn("Cmdr: " + playerCmdr[idx] + " +");
+            bCmdP.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { playerCmdr[idx]++; renderLifePlayers(); } });
+            Button bPoiM = makeMiniBtn(i18n.t("Poison −", "Veneno −"));
+            bPoiM.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { playerPoison[idx] = Math.max(0, playerPoison[idx] - 1); renderLifePlayers(); } });
+            Button bPoiP = makeMiniBtn(i18n.t("Poison: ", "Veneno: ") + playerPoison[idx] + " +");
+            bPoiP.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { playerPoison[idx]++; renderLifePlayers(); } });
 
-            Button bCmdMinus = makeMiniBtn(i18n.t("Cmdr -", "Cmdr -"));
-            bCmdMinus.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { playerCmdr[idx] = Math.max(0, playerCmdr[idx] - 1); renderLifePlayers(); } });
-            Button bCmdPlus = makeMiniBtn(i18n.t("Cmdr: ", "Cmdr: ") + playerCmdr[idx] + " +");
-            bCmdPlus.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { playerCmdr[idx]++; renderLifePlayers(); } });
-            Button bPoisMinus = makeMiniBtn(i18n.t("Poison -", "Veneno -"));
-            bPoisMinus.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { playerPoison[idx] = Math.max(0, playerPoison[idx] - 1); renderLifePlayers(); } });
-            Button bPoisPlus = makeMiniBtn(i18n.t("Poison: ", "Veneno: ") + playerPoison[idx] + " +");
-            bPoisPlus.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { playerPoison[idx]++; renderLifePlayers(); } });
-
-            subRow.addView(bCmdMinus);
-            subRow.addView(bCmdPlus);
-            subRow.addView(bPoisMinus);
-            subRow.addView(bPoisPlus);
+            subRow.addView(bCmdM);
+            subRow.addView(bCmdP);
+            subRow.addView(bPoiM);
+            subRow.addView(bPoiP);
             card.addView(subRow);
 
             containerPlayers.addView(card);
         }
+    }
+
+    private void showEditPlayerDialog(final int idx) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+
+        final EditText et = makeDarkEditText(i18n.t("Player Name", "Nombre del Jugador"), playerNames[idx]);
+        box.addView(et);
+
+        final Spinner sp = new Spinner(this);
+        String[] cols = new String[]{
+                i18n.t("Obsidian (Default)", "Obsidiana"),
+                i18n.t("White (Plains)", "Blanco"),
+                i18n.t("Blue (Island)", "Azul"),
+                i18n.t("Black (Swamp)", "Negro"),
+                i18n.t("Red (Mountain)", "Rojo"),
+                i18n.t("Green (Forest)", "Verde")
+        };
+        sp.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, cols));
+        sp.setSelection(playerColors[idx]);
+        sp.setBackgroundResource(R.drawable.bg_input);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(40));
+        slp.topMargin = dp(8);
+        sp.setLayoutParams(slp);
+        box.addView(sp);
+
+        new TlamatiniDialog(this)
+                .setTitle(i18n.t("Customize Player", "Personalizar Jugador"))
+                .setView(box)
+                .setNegative(i18n.t("Cancel", "Cancelar"), null)
+                .setPositive(i18n.t("Save", "Guardar"), new TlamatiniDialog.OnClick() {
+                    @Override
+                    public void onClick(Dialog d) {
+                        String n = et.getText().toString().trim();
+                        if (n.length() > 0) playerNames[idx] = n;
+                        playerColors[idx] = sp.getSelectedItemPosition();
+                        renderLifePlayers();
+                    }
+                })
+                .show();
     }
 
     private Button makeMiniBtn(String text) {
@@ -1716,27 +1961,61 @@ public class MainActivity extends AppCompatActivity {
         b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
         b.setTextColor(Color.parseColor("#D4AF37"));
         b.setBackgroundResource(R.drawable.bg_chip);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, 82, 1f);
-        lp.setMargins(3, 6, 3, 2);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(34), 1f);
+        lp.setMargins(dp(2), dp(6), dp(2), dp(2));
         b.setLayoutParams(lp);
         return b;
     }
 
-    // ==================== SETTINGS, PIN, BACKUP/RESTORE ====================
+    // ==================== SETTINGS, PRESETS, PIN & BACKUP ====================
+
+    private void setMaxTokensPreset(int val) {
+        maxTokens = val;
+        etSettingsMaxTokens.setText(String.valueOf(val));
+        prefs.edit().putInt(KEY_MAX_TOKENS, maxTokens).apply();
+        highlightPresets();
+    }
+
+    private void setTempPreset(float val) {
+        temperature = val;
+        etSettingsTemp.setText(String.valueOf(val));
+        prefs.edit().putFloat(KEY_TEMP, temperature).apply();
+        highlightPresets();
+    }
+
+    private void highlightPresets() {
+        btnTokShort.setBackgroundResource(maxTokens <= 140 ? R.drawable.bg_chip_jade : R.drawable.bg_chip);
+        btnTokMed.setBackgroundResource(maxTokens > 140 && maxTokens <= 300 ? R.drawable.bg_chip_jade : R.drawable.bg_chip);
+        btnTokLong.setBackgroundResource(maxTokens > 300 ? R.drawable.bg_chip_jade : R.drawable.bg_chip);
+
+        btnTempFocused.setBackgroundResource(temperature <= 0.45f ? R.drawable.bg_chip_gold : R.drawable.bg_chip);
+        btnTempBalanced.setBackgroundResource(temperature > 0.45f && temperature <= 0.9f ? R.drawable.bg_chip_gold : R.drawable.bg_chip);
+        btnTempCreative.setBackgroundResource(temperature > 0.9f ? R.drawable.bg_chip_gold : R.drawable.bg_chip);
+    }
 
     private void refreshSettingsFields() {
-        String desc = engine.nativeIsLoaded() ? engine.nativeGetModelDescription() : i18n.t("Unloaded (RAM Freed)", "Descargado (RAM Libre)");
-        tvSettingsModelInfo.setText(i18n.t("Model: ", "Modelo: ") + activeModelName + "\n" + desc);
+        boolean loaded = engine != null && engine.nativeIsLoaded();
+        String state = loaded ? i18n.t("Active", "Activa") : i18n.t("Unloaded (RAM Freed)", "Descargada (RAM Libre)");
+        String ram = getDeviceRamSummary();
+        tvSettingsModelInfo.setText(activeModelName + " • " + state + (ram.length() > 0 ? " • " + ram : ""));
+        btnToggleRam.setText(loaded
+                ? i18n.t("Free RAM (Unload AI)", "Liberar RAM (Descargar IA)")
+                : i18n.t("Reload AI Model", "Recargar Modelo IA"));
+
         etSettingsSysPrompt.setText(systemPrompt.length() > 0 ? systemPrompt : i18n.defaultSystemPrompt());
+        etSettingsExtraPrompt.setText(extraPrompt);
         etSettingsMaxTokens.setText(String.valueOf(maxTokens));
         etSettingsTemp.setText(String.valueOf(temperature));
         etSettingsCtx.setText(String.valueOf(ctxSize));
-        updateRamButtonsText();
+        highlightPresets();
         refreshMtgInfoLabels();
     }
 
     private void saveAiSettings() {
-        systemPrompt = etSettingsSysPrompt.getText().toString().trim();
+        String enteredSys = etSettingsSysPrompt.getText().toString().trim();
+        systemPrompt = enteredSys.equals(i18n.defaultSystemPrompt()) ? "" : enteredSys;
+        extraPrompt = etSettingsExtraPrompt.getText().toString().trim();
+
         int oldCtx = ctxSize;
         try { maxTokens = Math.max(32, Math.min(1024, Integer.parseInt(etSettingsMaxTokens.getText().toString().trim()))); } catch (Exception ignored) { }
         try { temperature = Math.max(0.0f, Math.min(2.0f, Float.parseFloat(etSettingsTemp.getText().toString().trim()))); } catch (Exception ignored) { }
@@ -1744,11 +2023,13 @@ public class MainActivity extends AppCompatActivity {
 
         prefs.edit()
                 .putString(KEY_SYS_PROMPT, systemPrompt)
+                .putString(KEY_EXTRA_PROMPT, extraPrompt)
                 .putInt(KEY_MAX_TOKENS, maxTokens)
                 .putFloat(KEY_TEMP, temperature)
                 .putInt(KEY_CTX, ctxSize)
                 .apply();
 
+        highlightPresets();
         toast(i18n.t("AI settings saved!", "¡Ajustes de IA guardados!"));
         if (ctxSize != oldCtx && engine.nativeIsLoaded()) {
             new Thread(new Runnable() { @Override public void run() { loadAiModelInternal(); } }).start();
@@ -1756,15 +2037,15 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void showSetPinDialog() {
-        final EditText input = new EditText(this);
+        final EditText input = makeDarkEditText(i18n.t("Enter 4–6 digit PIN", "Ingresa PIN de 4–6 dígitos"), "");
         input.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
-        input.setHint(i18n.t("Enter 4–6 digit PIN", "Ingresa PIN de 4–6 dígitos"));
-        new AlertDialog.Builder(this)
+        new TlamatiniDialog(this)
                 .setTitle(i18n.t("Set Daily PIN Lock", "Configurar PIN Diario"))
                 .setView(input)
-                .setPositiveButton(i18n.t("Save PIN", "Guardar PIN"), new DialogInterface.OnClickListener() {
+                .setNegative(i18n.t("Cancel", "Cancelar"), null)
+                .setPositive(i18n.t("Save PIN", "Guardar PIN"), new TlamatiniDialog.OnClick() {
                     @Override
-                    public void onClick(DialogInterface d, int w) {
+                    public void onClick(Dialog d) {
                         String p = input.getText().toString().trim();
                         if (p.length() < 4 || p.length() > 8) {
                             toast(i18n.t("PIN must be 4–8 digits.", "El PIN debe tener 4–8 dígitos."));
@@ -1774,11 +2055,9 @@ public class MainActivity extends AppCompatActivity {
                         toast(i18n.t("Daily PIN enabled!", "¡PIN diario activado!"));
                     }
                 })
-                .setNegativeButton(i18n.t("Cancel", "Cancelar"), null)
                 .show();
     }
 
-    // Extra #6: Export / Restore JSON Backup
     private void exportBackupFile() {
         try {
             String json = appDb.exportBackupJson();
@@ -1795,13 +2074,13 @@ public class MainActivity extends AppCompatActivity {
             fos.close();
 
             copyToClipboard(json);
-            new AlertDialog.Builder(this)
+            new TlamatiniDialog(this)
                     .setTitle(i18n.t("Backup Exported", "Respaldo Exportado"))
                     .setMessage(i18n.t(
                             "Saved to:\n" + out.getAbsolutePath() + "\n\n(Also copied to clipboard!)",
                             "Guardado en:\n" + out.getAbsolutePath() + "\n\n(¡También copiado al portapapeles!)"
                     ))
-                    .setPositiveButton("OK", null)
+                    .setPositive("OK", null)
                     .show();
         } catch (Exception e) {
             toast(i18n.t("Backup failed: ", "Error de respaldo: ") + e.getMessage());
@@ -1809,21 +2088,26 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void confirmDeleteAllChats() {
-        new AlertDialog.Builder(this)
+        new TlamatiniDialog(this)
                 .setTitle(i18n.t("Delete All Chats?", "¿Borrar Todos los Chats?"))
-                .setPositiveButton(i18n.t("Delete All", "Borrar Todo"), new DialogInterface.OnClickListener() {
+                .setMessage(i18n.t(
+                        "This permanently removes all saved conversations.",
+                        "Esto borrará permanentemente todas las conversaciones guardadas."
+                ))
+                .setNegative(i18n.t("Cancel", "Cancelar"), null)
+                .setDestructive(i18n.t("Delete All", "Borrar Todo"), new TlamatiniDialog.OnClick() {
                     @Override
-                    public void onClick(DialogInterface d, int w) {
+                    public void onClick(Dialog d) {
                         appDb.deleteAllChats();
-                        startNewChat();
+                        currentChatId = -1;
+                        showChatsListView();
                         toast(i18n.t("All chats deleted.", "Todos los chats borrados."));
                     }
                 })
-                .setNegativeButton(i18n.t("Cancel", "Cancelar"), null)
                 .show();
     }
 
-    // ==================== FILE PICKER (CUSTOM .GGUF & RESTORE BACKUP) ====================
+    // ==================== FILE PICKER ====================
 
     private void pickFile(int requestCode) {
         Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
@@ -1841,18 +2125,14 @@ public class MainActivity extends AppCompatActivity {
         super.onActivityResult(requestCode, resultCode, data);
         if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
         final Uri uri = data.getData();
-
-        if (requestCode == REQ_PICK_GGUF) {
-            importCustomGguf(uri);
-        } else if (requestCode == REQ_PICK_BACKUP) {
-            restoreBackupFromUri(uri);
-        }
+        if (requestCode == REQ_PICK_GGUF) importCustomGguf(uri);
+        else if (requestCode == REQ_PICK_BACKUP) restoreBackupFromUri(uri);
     }
 
     private void importCustomGguf(final Uri uri) {
         isModelLoading = true;
         updateSendControls();
-        setStatus(i18n.t("Importing custom .gguf...", "Importando .gguf personalizado..."));
+        setStatus(i18n.t("● Importing custom .gguf...", "● Importando .gguf personalizado..."));
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -1878,7 +2158,7 @@ public class MainActivity extends AppCompatActivity {
                     loadAiModelInternal();
                 } catch (Exception e) {
                     isModelLoading = false;
-                    setStatus(i18n.t("Import failed.", "Error al importar."));
+                    setStatus(i18n.t("● Import failed.", "● Error al importar."));
                     updateSendControls();
                 }
             }
@@ -1895,7 +2175,7 @@ public class MainActivity extends AppCompatActivity {
             while ((line = br.readLine()) != null) sb.append(line).append('\n');
             br.close();
             int count = appDb.importBackupJson(sb.toString());
-            loadOrCreateInitialChat();
+            refreshChatsList();
             refreshDeckView();
             toast(i18n.t("Restored " + count + " items!", "¡Restaurados " + count + " elementos!"));
         } catch (Exception e) {
@@ -1921,33 +2201,30 @@ public class MainActivity extends AppCompatActivity {
 
     // ==================== HELPERS ====================
 
-    private void copyToClipboard(String text) {
-        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-        if (cm != null) {
-            cm.setPrimaryClip(ClipData.newPlainText("Tlamatini", text));
-        }
+    private EditText makeDarkEditText(String hint, String initial) {
+        EditText et = new EditText(this);
+        et.setHint(hint);
+        if (initial != null && initial.length() > 0) et.setText(initial);
+        et.setTextColor(Color.parseColor("#F2F5F8"));
+        et.setHintTextColor(Color.parseColor("#9AAAB8"));
+        et.setBackgroundResource(R.drawable.bg_input);
+        et.setPadding(dp(12), dp(10), dp(12), dp(10));
+        et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        return et;
     }
 
-    private void pasteInto(EditText target) {
+    private int dp(int v) {
+        return Math.round(TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
+    }
+
+    private void copyToClipboard(String text) {
         ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-        if (cm != null && cm.hasPrimaryClip() && cm.getPrimaryClip() != null && cm.getPrimaryClip().getItemCount() > 0) {
-            CharSequence cs = cm.getPrimaryClip().getItemAt(0).coerceToText(this);
-            if (cs != null && cs.length() > 0) {
-                target.setText(target.getText().toString() + cs.toString());
-                target.setSelection(target.getText().length());
-                return;
-            }
-        }
-        toast(i18n.t("Clipboard is empty.", "El portapapeles está vacío."));
+        if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Tlamatini", text));
     }
 
     private void setStatus(final String text) {
-        runOnUiThread(new Runnable() {
-            @Override
-            public void run() {
-                tvStatus.setText(text);
-            }
-        });
+        runOnUiThread(new Runnable() { @Override public void run() { tvStatus.setText(text); } });
     }
 
     private void updateSendControls() {
@@ -1965,9 +2242,7 @@ public class MainActivity extends AppCompatActivity {
         listView.post(new Runnable() {
             @Override
             public void run() {
-                if (chatAdapter.getCount() > 0) {
-                    listView.setSelection(chatAdapter.getCount() - 1);
-                }
+                if (chatAdapter.getCount() > 0) listView.setSelection(chatAdapter.getCount() - 1);
             }
         });
     }
@@ -1981,12 +2256,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void toast(final String msg) {
-        runOnUiThread(new Runnable() {
-            @Override
-            public void run() {
-                Toast.makeText(MainActivity.this, msg, Toast.LENGTH_SHORT).show();
-            }
-        });
+        runOnUiThread(new Runnable() { @Override public void run() { Toast.makeText(MainActivity.this, msg, Toast.LENGTH_SHORT).show(); } });
     }
 
     @Override

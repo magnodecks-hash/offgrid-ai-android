@@ -12,22 +12,22 @@
         android:orientation="vertical"
         android:visibility="gone">
 
-        <!-- Header Bar -->
+        <!-- Minimal Obsidian/Gold/Jade Header Bar -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:background="@color/bg_header"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingLeft="10dp"
-            android:paddingTop="8dp"
-            android:paddingRight="8dp"
-            android:paddingBottom="8dp">
+            android:paddingLeft="12dp"
+            android:paddingTop="10dp"
+            android:paddingRight="10dp"
+            android:paddingBottom="10dp">
 
             <ImageView
                 android:layout_width="32dp"
                 android:layout_height="32dp"
-                android:layout_marginRight="8dp"
+                android:layout_marginRight="9dp"
                 android:contentDescription="@string/app_name"
                 android:src="@drawable/ic_tlamatini_emblem" />
 
@@ -42,7 +42,7 @@
                     android:layout_height="wrap_content"
                     android:text="@string/app_name"
                     android:textColor="@color/accent_gold"
-                    android:textSize="16sp"
+                    android:textSize="17sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -51,7 +51,7 @@
                     android:layout_height="wrap_content"
                     android:ellipsize="end"
                     android:singleLine="true"
-                    android:text="OFFLINE"
+                    android:text="● Offline"
                     android:textColor="@color/accent_green"
                     android:textSize="11sp" />
             </LinearLayout>
@@ -60,11 +60,11 @@
                 android:id="@+id/btnLockHeader"
                 android:layout_width="wrap_content"
                 android:layout_height="32dp"
-                android:layout_marginRight="4dp"
+                android:layout_marginRight="6dp"
                 android:background="@drawable/bg_chip"
                 android:minWidth="46dp"
-                android:paddingLeft="8dp"
-                android:paddingRight="8dp"
+                android:paddingLeft="10dp"
+                android:paddingRight="10dp"
                 android:text="Lock"
                 android:textAllCaps="false"
                 android:textColor="@color/text_primary"
@@ -74,11 +74,11 @@
                 android:id="@+id/btnLangToggle"
                 android:layout_width="wrap_content"
                 android:layout_height="32dp"
-                android:background="@drawable/bg_chip"
+                android:background="@drawable/bg_chip_gold"
                 android:minWidth="48dp"
-                android:paddingLeft="8dp"
-                android:paddingRight="8dp"
-                android:text="EN|ES"
+                android:paddingLeft="10dp"
+                android:paddingRight="10dp"
+                android:text="EN"
                 android:textAllCaps="false"
                 android:textColor="@color/accent_gold"
                 android:textSize="11sp"
@@ -96,234 +96,228 @@
             android:layout_height="0dp"
             android:layout_weight="1">
 
-            <!-- ========== TAB 1: CHATS ========== -->
-            <LinearLayout
+            <!-- ========== TAB 1: CHATS (LIST + OPEN CONVERSATION) ========== -->
+            <FrameLayout
                 android:id="@+id/tabChats"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:orientation="vertical"
                 android:visibility="visible">
 
-                <!-- Chat switcher / memory bar -->
+                <!-- 1A: WhatsApp-style Saved Chats List -->
                 <LinearLayout
+                    android:id="@+id/viewChatsList"
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:background="@color/bg_card"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:paddingLeft="8dp"
-                    android:paddingTop="5dp"
-                    android:paddingRight="8dp"
-                    android:paddingBottom="5dp">
-
-                    <Button
-                        android:id="@+id/btnChatList"
-                        android:layout_width="0dp"
-                        android:layout_height="32dp"
-                        android:layout_marginRight="6dp"
-                        android:layout_weight="1"
-                        android:background="@drawable/bg_chip"
-                        android:ellipsize="end"
-                        android:gravity="center_vertical|start"
-                        android:paddingLeft="10dp"
-                        android:paddingRight="10dp"
-                        android:singleLine="true"
-                        android:text="Chat"
-                        android:textAllCaps="false"
-                        android:textColor="@color/text_primary"
-                        android:textSize="12sp" />
-
-                    <Button
-                        android:id="@+id/btnNewChat"
-                        android:layout_width="wrap_content"
-                        android:layout_height="32dp"
-                        android:layout_marginRight="4dp"
-                        android:background="@drawable/bg_chip"
-                        android:minWidth="48dp"
-                        android:paddingLeft="8dp"
-                        android:paddingRight="8dp"
-                        android:text="+ New"
-                        android:textAllCaps="false"
-                        android:textColor="@color/accent_green"
-                        android:textSize="11sp" />
-
-                    <Button
-                        android:id="@+id/btnMemory"
-                        android:layout_width="wrap_content"
-                        android:layout_height="32dp"
-                        android:background="@drawable/bg_chip"
-                        android:minWidth="56dp"
-                        android:paddingLeft="8dp"
-                        android:paddingRight="8dp"
-                        android:text="Memory"
-                        android:textAllCaps="false"
-                        android:textColor="@color/accent_gold"
-                        android:textSize="11sp" />
-                </LinearLayout>
-
-                <!-- Messages List -->
-                <ListView
-                    android:id="@+id/listView"
-                    android:layout_width="match_parent"
-                    android:layout_height="0dp"
-                    android:layout_weight="1"
-                    android:cacheColorHint="@android:color/transparent"
-                    android:clipToPadding="false"
-                    android:divider="@android:color/transparent"
-                    android:dividerHeight="8dp"
-                    android:listSelector="@android:color/transparent"
-                    android:padding="8dp"
-                    android:stackFromBottom="true"
-                    android:transcriptMode="normal" />
-
-                <!-- Extra #5: Quick Action Chips -->
-                <HorizontalScrollView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:background="@color/bg_dark"
-                    android:paddingLeft="6dp"
-                    android:paddingTop="4dp"
-                    android:paddingRight="6dp"
-                    android:paddingBottom="4dp"
-                    android:scrollbars="none">
+                    android:layout_height="match_parent"
+                    android:orientation="vertical"
+                    android:padding="10dp"
+                    android:visibility="visible">
 
                     <LinearLayout
-                        android:layout_width="wrap_content"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:orientation="horizontal">
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingBottom="8dp">
 
-                        <Button
-                            android:id="@+id/chipExplainCard"
-                            android:layout_width="wrap_content"
-                            android:layout_height="28dp"
-                            android:layout_marginRight="6dp"
-                            android:background="@drawable/bg_chip"
-                            android:minWidth="0dp"
-                            android:paddingLeft="10dp"
-                            android:paddingRight="10dp"
-                            android:text="Explain Card"
-                            android:textAllCaps="false"
+                        <EditText
+                            android:id="@+id/etChatSearch"
+                            android:layout_width="0dp"
+                            android:layout_height="40dp"
+                            android:layout_marginRight="8dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_input"
+                            android:hint="Search chats..."
+                            android:inputType="text"
+                            android:paddingLeft="12dp"
+                            android:paddingRight="12dp"
+                            android:singleLine="true"
                             android:textColor="@color/text_primary"
-                            android:textSize="11sp" />
+                            android:textColorHint="@color/text_secondary"
+                            android:textSize="13sp" />
 
                         <Button
-                            android:id="@+id/chipDeckIdeas"
+                            android:id="@+id/btnMemoryFromList"
                             android:layout_width="wrap_content"
-                            android:layout_height="28dp"
-                            android:layout_marginRight="6dp"
-                            android:background="@drawable/bg_chip"
+                            android:layout_height="40dp"
+                            android:background="@drawable/bg_chip_gold"
                             android:minWidth="0dp"
-                            android:paddingLeft="10dp"
-                            android:paddingRight="10dp"
-                            android:text="Deck Ideas"
+                            android:paddingLeft="12dp"
+                            android:paddingRight="12dp"
+                            android:text="Memory"
                             android:textAllCaps="false"
-                            android:textColor="@color/text_primary"
-                            android:textSize="11sp" />
+                            android:textColor="@color/accent_gold"
+                            android:textSize="12sp" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/tvChatsHint"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:paddingBottom="6dp"
+                        android:text="Tap a chat to open • Long-press to Pin or Rename • Tap × to delete"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11sp" />
+
+                    <ListView
+                        android:id="@+id/lvChatsList"
+                        android:layout_width="match_parent"
+                        android:layout_height="0dp"
+                        android:layout_weight="1"
+                        android:divider="@android:color/transparent"
+                        android:dividerHeight="2dp"
+                        android:listSelector="@android:color/transparent" />
+
+                    <Button
+                        android:id="@+id/btnNewChatHome"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:layout_marginTop="8dp"
+                        android:background="@drawable/bg_btn_jade"
+                        android:text="+ New Chat"
+                        android:textAllCaps="false"
+                        android:textColor="@color/text_primary"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <!-- 1B: Full-Screen Active Conversation View -->
+                <LinearLayout
+                    android:id="@+id/viewChatThread"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="@color/bg_card"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingLeft="8dp"
+                        android:paddingTop="6dp"
+                        android:paddingRight="8dp"
+                        android:paddingBottom="6dp">
 
                         <Button
-                            android:id="@+id/chipTranslate"
+                            android:id="@+id/btnBackToChats"
                             android:layout_width="wrap_content"
-                            android:layout_height="28dp"
-                            android:layout_marginRight="6dp"
+                            android:layout_height="34dp"
+                            android:layout_marginRight="8dp"
                             android:background="@drawable/bg_chip"
                             android:minWidth="0dp"
                             android:paddingLeft="10dp"
                             android:paddingRight="10dp"
-                            android:text="Translate EN↔ES"
+                            android:text="← Chats"
                             android:textAllCaps="false"
+                            android:textColor="@color/accent_green"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvActiveChatTitle"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:ellipsize="end"
+                            android:singleLine="true"
+                            android:text="New Chat"
                             android:textColor="@color/text_primary"
-                            android:textSize="11sp" />
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
 
                         <Button
-                            android:id="@+id/chipFreeRam"
+                            android:id="@+id/btnMemoryInChat"
                             android:layout_width="wrap_content"
-                            android:layout_height="28dp"
-                            android:background="@drawable/bg_chip"
+                            android:layout_height="32dp"
+                            android:background="@drawable/bg_chip_gold"
                             android:minWidth="0dp"
                             android:paddingLeft="10dp"
                             android:paddingRight="10dp"
-                            android:text="Free RAM"
+                            android:text="Memory"
                             android:textAllCaps="false"
                             android:textColor="@color/accent_gold"
                             android:textSize="11sp" />
                     </LinearLayout>
-                </HorizontalScrollView>
 
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1dp"
-                    android:background="@color/divider" />
-
-                <!-- Input Bar with Paste + Send/Stop -->
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:background="@color/bg_header"
-                    android:gravity="bottom"
-                    android:orientation="horizontal"
-                    android:padding="6dp">
-
-                    <Button
-                        android:id="@+id/btnPasteChat"
-                        android:layout_width="wrap_content"
-                        android:layout_height="40dp"
-                        android:layout_marginRight="5dp"
-                        android:background="@drawable/bg_chip"
-                        android:minWidth="46dp"
-                        android:paddingLeft="8dp"
-                        android:paddingRight="8dp"
-                        android:text="Paste"
-                        android:textAllCaps="false"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="11sp" />
-
-                    <EditText
-                        android:id="@+id/etPrompt"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginRight="6dp"
+                    <ListView
+                        android:id="@+id/listView"
+                        android:layout_width="match_parent"
+                        android:layout_height="0dp"
                         android:layout_weight="1"
-                        android:background="@drawable/bg_input"
-                        android:hint="Ask anything offline..."
-                        android:inputType="textMultiLine|textCapSentences"
-                        android:maxLines="4"
-                        android:minHeight="40dp"
-                        android:paddingLeft="10dp"
-                        android:paddingTop="8dp"
-                        android:paddingRight="10dp"
-                        android:paddingBottom="8dp"
-                        android:textColor="@color/text_primary"
-                        android:textColorHint="@color/text_secondary"
-                        android:textSize="14sp" />
+                        android:cacheColorHint="@android:color/transparent"
+                        android:clipToPadding="false"
+                        android:divider="@android:color/transparent"
+                        android:dividerHeight="10dp"
+                        android:listSelector="@android:color/transparent"
+                        android:padding="10dp"
+                        android:stackFromBottom="true"
+                        android:transcriptMode="normal" />
 
-                    <Button
-                        android:id="@+id/btnSend"
-                        android:layout_width="wrap_content"
-                        android:layout_height="40dp"
-                        android:background="@color/bubble_user"
-                        android:minWidth="56dp"
-                        android:paddingLeft="10dp"
-                        android:paddingRight="10dp"
-                        android:text="Send"
-                        android:textAllCaps="false"
-                        android:textColor="@color/text_primary"
-                        android:textSize="13sp" />
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp"
+                        android:background="@color/divider" />
 
-                    <Button
-                        android:id="@+id/btnStop"
-                        android:layout_width="wrap_content"
-                        android:layout_height="40dp"
-                        android:background="@color/accent_red"
-                        android:minWidth="56dp"
-                        android:paddingLeft="10dp"
-                        android:paddingRight="10dp"
-                        android:text="Stop"
-                        android:textAllCaps="false"
-                        android:textColor="@color/text_primary"
-                        android:textSize="13sp"
-                        android:visibility="gone" />
+                    <!-- Minimal Clean Input Bar -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="@color/bg_header"
+                        android:gravity="bottom"
+                        android:orientation="horizontal"
+                        android:padding="8dp">
+
+                        <EditText
+                            android:id="@+id/etPrompt"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginRight="8dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_input"
+                            android:hint="Message Tlamatini..."
+                            android:inputType="textMultiLine|textCapSentences"
+                            android:maxLines="4"
+                            android:minHeight="42dp"
+                            android:paddingLeft="14dp"
+                            android:paddingTop="9dp"
+                            android:paddingRight="14dp"
+                            android:paddingBottom="9dp"
+                            android:textColor="@color/text_primary"
+                            android:textColorHint="@color/text_secondary"
+                            android:textSize="14sp" />
+
+                        <Button
+                            android:id="@+id/btnSend"
+                            android:layout_width="wrap_content"
+                            android:layout_height="42dp"
+                            android:background="@drawable/bg_btn_jade"
+                            android:minWidth="64dp"
+                            android:paddingLeft="14dp"
+                            android:paddingRight="14dp"
+                            android:text="Send"
+                            android:textAllCaps="false"
+                            android:textColor="@color/text_primary"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+
+                        <Button
+                            android:id="@+id/btnStop"
+                            android:layout_width="wrap_content"
+                            android:layout_height="42dp"
+                            android:background="@drawable/bg_btn_red"
+                            android:minWidth="64dp"
+                            android:paddingLeft="14dp"
+                            android:paddingRight="14dp"
+                            android:text="Stop"
+                            android:textAllCaps="false"
+                            android:textColor="@color/text_primary"
+                            android:textSize="13sp"
+                            android:textStyle="bold"
+                            android:visibility="gone" />
+                    </LinearLayout>
                 </LinearLayout>
-            </LinearLayout>
+            </FrameLayout>
 
             <!-- ========== TAB 2: MTG VERIFIED DATABASE ========== -->
             <LinearLayout
@@ -331,7 +325,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:orientation="vertical"
-                android:padding="8dp"
+                android:padding="10dp"
                 android:visibility="gone">
 
                 <LinearLayout
@@ -343,59 +337,42 @@
                     <EditText
                         android:id="@+id/etMtgSearch"
                         android:layout_width="0dp"
-                        android:layout_height="40dp"
-                        android:layout_marginRight="5dp"
+                        android:layout_height="42dp"
+                        android:layout_marginRight="6dp"
                         android:layout_weight="1"
                         android:background="@drawable/bg_input"
                         android:hint="Search MTG card or text..."
                         android:imeOptions="actionSearch"
                         android:inputType="text"
-                        android:paddingLeft="10dp"
-                        android:paddingRight="10dp"
+                        android:paddingLeft="12dp"
+                        android:paddingRight="12dp"
                         android:singleLine="true"
                         android:textColor="@color/text_primary"
                         android:textColorHint="@color/text_secondary"
-                        android:textSize="13sp" />
+                        android:textSize="14sp" />
 
                     <Button
-                        android:id="@+id/btnPasteMtg"
-                        android:layout_width="wrap_content"
-                        android:layout_height="40dp"
-                        android:layout_marginRight="5dp"
+                        android:id="@+id/btnMtgClearSearch"
+                        android:layout_width="38dp"
+                        android:layout_height="42dp"
                         android:background="@drawable/bg_chip"
-                        android:minWidth="44dp"
-                        android:paddingLeft="8dp"
-                        android:paddingRight="8dp"
-                        android:text="Paste"
-                        android:textAllCaps="false"
+                        android:padding="0dp"
+                        android:text="×"
                         android:textColor="@color/text_secondary"
-                        android:textSize="11sp" />
-
-                    <Button
-                        android:id="@+id/btnMtgSearch"
-                        android:layout_width="wrap_content"
-                        android:layout_height="40dp"
-                        android:background="@color/bubble_user"
-                        android:minWidth="60dp"
-                        android:paddingLeft="10dp"
-                        android:paddingRight="10dp"
-                        android:text="Search"
-                        android:textAllCaps="false"
-                        android:textColor="@color/text_primary"
-                        android:textSize="12sp" />
+                        android:textSize="18sp" />
                 </LinearLayout>
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
+                    android:layout_marginTop="8dp"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
 
                     <Spinner
                         android:id="@+id/spMtgFormat"
                         android:layout_width="0dp"
-                        android:layout_height="34dp"
+                        android:layout_height="36dp"
                         android:layout_marginRight="6dp"
                         android:layout_weight="1"
                         android:background="@drawable/bg_input" />
@@ -403,7 +380,7 @@
                     <Spinner
                         android:id="@+id/spMtgColor"
                         android:layout_width="0dp"
-                        android:layout_height="34dp"
+                        android:layout_height="36dp"
                         android:layout_marginRight="6dp"
                         android:layout_weight="1"
                         android:background="@drawable/bg_input" />
@@ -411,15 +388,16 @@
                     <Button
                         android:id="@+id/btnMtgUpdateQuick"
                         android:layout_width="wrap_content"
-                        android:layout_height="34dp"
-                        android:background="@drawable/bg_chip"
+                        android:layout_height="36dp"
+                        android:background="@drawable/bg_chip_jade"
                         android:minWidth="0dp"
-                        android:paddingLeft="8dp"
-                        android:paddingRight="8dp"
+                        android:paddingLeft="10dp"
+                        android:paddingRight="10dp"
                         android:text="Update DB"
                         android:textAllCaps="false"
                         android:textColor="@color/accent_green"
-                        android:textSize="11sp" />
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
                 </LinearLayout>
 
                 <TextView
@@ -436,8 +414,9 @@
                     android:layout_width="match_parent"
                     android:layout_height="0dp"
                     android:layout_weight="1"
-                    android:divider="@color/divider"
-                    android:dividerHeight="1dp" />
+                    android:divider="@android:color/transparent"
+                    android:dividerHeight="2dp"
+                    android:listSelector="@android:color/transparent" />
             </LinearLayout>
 
             <!-- ========== TAB 3: DECK BUILDER ========== -->
@@ -446,7 +425,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:orientation="vertical"
-                android:padding="8dp"
+                android:padding="10dp"
                 android:visibility="gone">
 
                 <LinearLayout
@@ -458,38 +437,67 @@
                     <Button
                         android:id="@+id/btnSelectDeck"
                         android:layout_width="0dp"
-                        android:layout_height="36dp"
-                        android:layout_marginRight="5dp"
+                        android:layout_height="40dp"
+                        android:layout_marginRight="6dp"
                         android:layout_weight="1"
                         android:background="@drawable/bg_chip"
                         android:ellipsize="end"
                         android:gravity="center_vertical|start"
-                        android:paddingLeft="10dp"
-                        android:paddingRight="10dp"
+                        android:paddingLeft="12dp"
+                        android:paddingRight="12dp"
                         android:singleLine="true"
                         android:text="Select Deck"
                         android:textAllCaps="false"
                         android:textColor="@color/text_primary"
-                        android:textSize="12sp" />
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
 
                     <Button
                         android:id="@+id/btnNewDeck"
                         android:layout_width="wrap_content"
-                        android:layout_height="36dp"
-                        android:background="@color/bubble_user"
+                        android:layout_height="40dp"
+                        android:background="@drawable/bg_btn_jade"
                         android:minWidth="0dp"
-                        android:paddingLeft="10dp"
-                        android:paddingRight="10dp"
+                        android:paddingLeft="12dp"
+                        android:paddingRight="12dp"
                         android:text="+ Deck"
                         android:textAllCaps="false"
                         android:textColor="@color/text_primary"
-                        android:textSize="12sp" />
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <!-- Mini Deck Stats & Mana Curve Card -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/bg_card"
+                    android:orientation="vertical"
+                    android:padding="10dp">
+
+                    <TextView
+                        android:id="@+id/tvDeckSummary"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:textColor="@color/accent_gold"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvDeckCurve"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11sp" />
                 </LinearLayout>
 
                 <HorizontalScrollView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
+                    android:layout_marginTop="8dp"
+                    android:layout_marginBottom="6dp"
                     android:scrollbars="none">
 
                     <LinearLayout
@@ -498,29 +506,58 @@
                         android:orientation="horizontal">
 
                         <Button
+                            android:id="@+id/btnDeckAddCard"
+                            android:layout_width="wrap_content"
+                            android:layout_height="34dp"
+                            android:layout_marginRight="6dp"
+                            android:background="@drawable/bg_chip_jade"
+                            android:minWidth="0dp"
+                            android:paddingLeft="10dp"
+                            android:paddingRight="10dp"
+                            android:text="+ Add Card"
+                            android:textAllCaps="false"
+                            android:textColor="@color/accent_green"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+
+                        <Button
                             android:id="@+id/btnDeckSuggest"
                             android:layout_width="wrap_content"
-                            android:layout_height="32dp"
+                            android:layout_height="34dp"
+                            android:layout_marginRight="6dp"
+                            android:background="@drawable/bg_chip_gold"
+                            android:minWidth="0dp"
+                            android:paddingLeft="10dp"
+                            android:paddingRight="10dp"
+                            android:text="Suggest"
+                            android:textAllCaps="false"
+                            android:textColor="@color/accent_gold"
+                            android:textSize="11sp" />
+
+                        <Button
+                            android:id="@+id/btnDeckAnalyzeAi"
+                            android:layout_width="wrap_content"
+                            android:layout_height="34dp"
                             android:layout_marginRight="6dp"
                             android:background="@drawable/bg_chip"
                             android:minWidth="0dp"
                             android:paddingLeft="10dp"
                             android:paddingRight="10dp"
-                            android:text="Suggest Cards"
+                            android:text="Ask AI"
                             android:textAllCaps="false"
-                            android:textColor="@color/accent_green"
+                            android:textColor="@color/text_primary"
                             android:textSize="11sp" />
 
                         <Button
                             android:id="@+id/btnDeckImport"
                             android:layout_width="wrap_content"
-                            android:layout_height="32dp"
+                            android:layout_height="34dp"
                             android:layout_marginRight="6dp"
                             android:background="@drawable/bg_chip"
                             android:minWidth="0dp"
                             android:paddingLeft="10dp"
                             android:paddingRight="10dp"
-                            android:text="Import List"
+                            android:text="Import"
                             android:textAllCaps="false"
                             android:textColor="@color/text_primary"
                             android:textSize="11sp" />
@@ -528,13 +565,13 @@
                         <Button
                             android:id="@+id/btnDeckCopy"
                             android:layout_width="wrap_content"
-                            android:layout_height="32dp"
+                            android:layout_height="34dp"
                             android:layout_marginRight="6dp"
                             android:background="@drawable/bg_chip"
                             android:minWidth="0dp"
                             android:paddingLeft="10dp"
                             android:paddingRight="10dp"
-                            android:text="Copy List"
+                            android:text="Copy"
                             android:textAllCaps="false"
                             android:textColor="@color/text_primary"
                             android:textSize="11sp" />
@@ -542,34 +579,26 @@
                         <Button
                             android:id="@+id/btnDeckDelete"
                             android:layout_width="wrap_content"
-                            android:layout_height="32dp"
+                            android:layout_height="34dp"
                             android:background="@drawable/bg_chip"
                             android:minWidth="0dp"
                             android:paddingLeft="10dp"
                             android:paddingRight="10dp"
-                            android:text="Delete Deck"
+                            android:text="Delete"
                             android:textAllCaps="false"
                             android:textColor="@color/accent_red"
                             android:textSize="11sp" />
                     </LinearLayout>
                 </HorizontalScrollView>
 
-                <TextView
-                    android:id="@+id/tvDeckSummary"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:layout_marginBottom="4dp"
-                    android:textColor="@color/accent_gold"
-                    android:textSize="12sp" />
-
                 <ListView
                     android:id="@+id/lvDeckCards"
                     android:layout_width="match_parent"
                     android:layout_height="0dp"
                     android:layout_weight="1"
-                    android:divider="@color/divider"
-                    android:dividerHeight="1dp" />
+                    android:divider="@android:color/transparent"
+                    android:dividerHeight="2dp"
+                    android:listSelector="@android:color/transparent" />
             </LinearLayout>
 
             <!-- ========== TAB 4: LIFE COUNTER & DICE ROLLER ========== -->
@@ -577,7 +606,7 @@
                 android:id="@+id/tabLife"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:padding="8dp"
+                android:padding="10dp"
                 android:visibility="gone">
 
                 <LinearLayout
@@ -594,22 +623,23 @@
                         <Button
                             android:id="@+id/btnLifePlayers"
                             android:layout_width="wrap_content"
-                            android:layout_height="34dp"
-                            android:layout_marginRight="5dp"
-                            android:background="@drawable/bg_chip"
+                            android:layout_height="36dp"
+                            android:layout_marginRight="6dp"
+                            android:background="@drawable/bg_chip_gold"
                             android:minWidth="0dp"
-                            android:paddingLeft="10dp"
-                            android:paddingRight="10dp"
+                            android:paddingLeft="12dp"
+                            android:paddingRight="12dp"
                             android:text="2P"
                             android:textAllCaps="false"
                             android:textColor="@color/accent_gold"
-                            android:textSize="12sp" />
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
 
                         <Button
                             android:id="@+id/btnLifeStart"
                             android:layout_width="wrap_content"
-                            android:layout_height="34dp"
-                            android:layout_marginRight="5dp"
+                            android:layout_height="36dp"
+                            android:layout_marginRight="6dp"
                             android:background="@drawable/bg_chip"
                             android:minWidth="0dp"
                             android:paddingLeft="10dp"
@@ -620,10 +650,23 @@
                             android:textSize="12sp" />
 
                         <Button
+                            android:id="@+id/btnLifeAwake"
+                            android:layout_width="wrap_content"
+                            android:layout_height="36dp"
+                            android:layout_marginRight="6dp"
+                            android:background="@drawable/bg_chip"
+                            android:minWidth="0dp"
+                            android:paddingLeft="10dp"
+                            android:paddingRight="10dp"
+                            android:text="Awake: Off"
+                            android:textAllCaps="false"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp" />
+
+                        <Button
                             android:id="@+id/btnLifeReset"
                             android:layout_width="wrap_content"
-                            android:layout_height="34dp"
-                            android:layout_marginRight="5dp"
+                            android:layout_height="36dp"
                             android:background="@drawable/bg_chip"
                             android:minWidth="0dp"
                             android:paddingLeft="10dp"
@@ -637,15 +680,15 @@
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
+                        android:layout_marginTop="8dp"
                         android:gravity="center_vertical"
                         android:orientation="horizontal">
 
                         <Button
                             android:id="@+id/btnCoin"
                             android:layout_width="0dp"
-                            android:layout_height="34dp"
-                            android:layout_marginRight="5dp"
+                            android:layout_height="36dp"
+                            android:layout_marginRight="6dp"
                             android:layout_weight="1"
                             android:background="@drawable/bg_chip"
                             android:text="Coin"
@@ -656,8 +699,8 @@
                         <Button
                             android:id="@+id/btnD6"
                             android:layout_width="0dp"
-                            android:layout_height="34dp"
-                            android:layout_marginRight="5dp"
+                            android:layout_height="36dp"
+                            android:layout_marginRight="6dp"
                             android:layout_weight="1"
                             android:background="@drawable/bg_chip"
                             android:text="D6"
@@ -668,13 +711,14 @@
                         <Button
                             android:id="@+id/btnD20"
                             android:layout_width="0dp"
-                            android:layout_height="34dp"
+                            android:layout_height="36dp"
                             android:layout_weight="1"
-                            android:background="@drawable/bg_chip"
+                            android:background="@drawable/bg_chip_jade"
                             android:text="D20"
                             android:textAllCaps="false"
                             android:textColor="@color/accent_green"
-                            android:textSize="12sp" />
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
                     </LinearLayout>
 
                     <TextView
@@ -686,7 +730,7 @@
                         android:gravity="center"
                         android:text=""
                         android:textColor="@color/accent_gold"
-                        android:textSize="14sp"
+                        android:textSize="15sp"
                         android:textStyle="bold" />
 
                     <LinearLayout
@@ -697,7 +741,7 @@
                 </LinearLayout>
             </ScrollView>
 
-            <!-- ========== TAB 5: SETTINGS ========== -->
+            <!-- ========== TAB 5: CLEAN 4-CARD SETTINGS ========== -->
             <ScrollView
                 android:id="@+id/tabSettings"
                 android:layout_width="match_parent"
@@ -710,338 +754,539 @@
                     android:layout_height="wrap_content"
                     android:orientation="vertical">
 
-                    <!-- AI & RAM Section -->
-                    <TextView
-                        android:id="@+id/tvSecAiTitle"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="AI Engine &amp; RAM Control"
-                        android:textColor="@color/accent_gold"
-                        android:textSize="14sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/tvSettingsModelInfo"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
-                        android:layout_marginBottom="8dp"
-                        android:textColor="@color/accent_green"
-                        android:textSize="12sp" />
-
+                    <!-- CARD 1: AI BEHAVIOR (ORIGINAL PROMPT + RESET + EXTRA INSTRUCTIONS) -->
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginBottom="8dp"
-                        android:orientation="horizontal">
+                        android:layout_marginBottom="12dp"
+                        android:background="@drawable/bg_card"
+                        android:orientation="vertical"
+                        android:padding="14dp">
 
-                        <Button
-                            android:id="@+id/btnToggleRam"
-                            android:layout_width="0dp"
-                            android:layout_height="38dp"
-                            android:layout_marginRight="6dp"
-                            android:layout_weight="1"
-                            android:background="@drawable/bg_chip"
-                            android:text="Free RAM"
-                            android:textAllCaps="false"
-                            android:textColor="@color/accent_gold"
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:id="@+id/tvSecAiTitle"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="AI Behavior"
+                                android:textColor="@color/accent_gold"
+                                android:textSize="15sp"
+                                android:textStyle="bold" />
+
+                            <Button
+                                android:id="@+id/btnResetPrompt"
+                                android:layout_width="wrap_content"
+                                android:layout_height="30dp"
+                                android:background="@drawable/bg_chip_jade"
+                                android:minWidth="0dp"
+                                android:paddingLeft="10dp"
+                                android:paddingRight="10dp"
+                                android:text="Reset to Original"
+                                android:textAllCaps="false"
+                                android:textColor="@color/accent_green"
+                                android:textSize="11sp" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/tvLblSysPrompt"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:text="System Prompt (Base Rules)"
+                            android:textColor="@color/text_primary"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvHelpSysPrompt"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="Hidden instructions the AI follows on every message. Tap 'Reset to Original' anytime to restore the default uncensored rules."
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp" />
+
+                        <EditText
+                            android:id="@+id/etSettingsSysPrompt"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:background="@drawable/bg_input"
+                            android:gravity="top|start"
+                            android:inputType="textMultiLine"
+                            android:minLines="3"
+                            android:padding="10dp"
+                            android:textColor="@color/text_primary"
                             android:textSize="12sp" />
 
-                        <Button
-                            android:id="@+id/btnImportGguf"
-                            android:layout_width="0dp"
-                            android:layout_height="38dp"
-                            android:layout_weight="1"
-                            android:background="@drawable/bg_chip"
-                            android:text="Import .gguf"
-                            android:textAllCaps="false"
+                        <TextView
+                            android:id="@+id/tvLblExtraPrompt"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:text="Add Extra Instructions (Optional)"
                             android:textColor="@color/text_primary"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvHelpExtraPrompt"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="Adds your own extra rules on top of the original prompt without erasing it (e.g., 'Talk like a pirate' or 'Always keep replies short')."
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp" />
+
+                        <EditText
+                            android:id="@+id/etSettingsExtraPrompt"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:background="@drawable/bg_input"
+                            android:gravity="top|start"
+                            android:hint="Optional add-on instructions..."
+                            android:inputType="textMultiLine"
+                            android:minLines="2"
+                            android:padding="10dp"
+                            android:textColor="@color/text_primary"
+                            android:textColorHint="@color/text_secondary"
                             android:textSize="12sp" />
                     </LinearLayout>
 
-                    <TextView
-                        android:id="@+id/tvLblSysPrompt"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="System Prompt (Uncensored)"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="12sp" />
-
-                    <EditText
-                        android:id="@+id/etSettingsSysPrompt"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
-                        android:layout_marginBottom="8dp"
-                        android:background="@drawable/bg_input"
-                        android:gravity="top|start"
-                        android:inputType="textMultiLine"
-                        android:minLines="3"
-                        android:padding="8dp"
-                        android:textColor="@color/text_primary"
-                        android:textSize="12sp" />
-
+                    <!-- CARD 2: REPLY STYLE, MEMORY & RAM -->
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginBottom="8dp"
-                        android:orientation="horizontal">
+                        android:layout_marginBottom="12dp"
+                        android:background="@drawable/bg_card"
+                        android:orientation="vertical"
+                        android:padding="14dp">
+
+                        <TextView
+                            android:id="@+id/tvSecPerfTitle"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Reply Style, Memory &amp; RAM"
+                            android:textColor="@color/accent_gold"
+                            android:textSize="15sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvSettingsModelInfo"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:textColor="@color/accent_green"
+                            android:textSize="12sp" />
 
                         <LinearLayout
-                            android:layout_width="0dp"
+                            android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginRight="4dp"
-                            android:layout_weight="1"
-                            android:orientation="vertical">
+                            android:layout_marginTop="8dp"
+                            android:layout_marginBottom="12dp"
+                            android:orientation="horizontal">
 
-                            <TextView
-                                android:id="@+id/tvLblMaxTok"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="Max Tokens"
-                                android:textColor="@color/text_secondary"
+                            <Button
+                                android:id="@+id/btnToggleRam"
+                                android:layout_width="0dp"
+                                android:layout_height="38dp"
+                                android:layout_marginRight="6dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/bg_chip_gold"
+                                android:text="Free RAM"
+                                android:textAllCaps="false"
+                                android:textColor="@color/accent_gold"
+                                android:textSize="12sp" />
+
+                            <Button
+                                android:id="@+id/btnImportGguf"
+                                android:layout_width="0dp"
+                                android:layout_height="38dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/bg_chip"
+                                android:text="Import .gguf"
+                                android:textAllCaps="false"
+                                android:textColor="@color/text_primary"
+                                android:textSize="12sp" />
+                        </LinearLayout>
+
+                        <!-- Reply Length (Max Tokens) -->
+                        <TextView
+                            android:id="@+id/tvLblMaxTok"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Reply Length (Max Tokens)"
+                            android:textColor="@color/text_primary"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvHelpMaxTok"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="How long one answer can be (~150 words at 220). Higher = longer answers, takes slightly more time."
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <Button
+                                android:id="@+id/btnTokShort"
+                                android:layout_width="0dp"
+                                android:layout_height="34dp"
+                                android:layout_marginRight="5dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/bg_chip"
+                                android:text="Short"
+                                android:textAllCaps="false"
+                                android:textColor="@color/text_primary"
+                                android:textSize="11sp" />
+
+                            <Button
+                                android:id="@+id/btnTokMed"
+                                android:layout_width="0dp"
+                                android:layout_height="34dp"
+                                android:layout_marginRight="5dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/bg_chip"
+                                android:text="Medium"
+                                android:textAllCaps="false"
+                                android:textColor="@color/text_primary"
+                                android:textSize="11sp" />
+
+                            <Button
+                                android:id="@+id/btnTokLong"
+                                android:layout_width="0dp"
+                                android:layout_height="34dp"
+                                android:layout_marginRight="6dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/bg_chip"
+                                android:text="Long"
+                                android:textAllCaps="false"
+                                android:textColor="@color/text_primary"
                                 android:textSize="11sp" />
 
                             <EditText
                                 android:id="@+id/etSettingsMaxTokens"
-                                android:layout_width="match_parent"
-                                android:layout_height="36dp"
+                                android:layout_width="60dp"
+                                android:layout_height="34dp"
                                 android:background="@drawable/bg_input"
+                                android:gravity="center"
                                 android:inputType="number"
-                                android:paddingLeft="8dp"
-                                android:textColor="@color/text_primary"
+                                android:textColor="@color/accent_gold"
                                 android:textSize="12sp" />
                         </LinearLayout>
 
-                        <LinearLayout
-                            android:layout_width="0dp"
+                        <!-- Creativity (Temperature) -->
+                        <TextView
+                            android:id="@+id/tvLblTemp"
+                            android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:layout_marginRight="4dp"
-                            android:layout_weight="1"
-                            android:orientation="vertical">
+                            android:layout_marginTop="12dp"
+                            android:text="Creativity (Temp)"
+                            android:textColor="@color/text_primary"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
 
-                            <TextView
-                                android:id="@+id/tvLblTemp"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="Temp"
-                                android:textColor="@color/text_secondary"
+                        <TextView
+                            android:id="@+id/tvHelpTemp"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="Low (0.3) = focused &amp; serious. Balanced (0.7) = natural chat. High (1.1) = wild &amp; creative stories."
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <Button
+                                android:id="@+id/btnTempFocused"
+                                android:layout_width="0dp"
+                                android:layout_height="34dp"
+                                android:layout_marginRight="5dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/bg_chip"
+                                android:text="Focused"
+                                android:textAllCaps="false"
+                                android:textColor="@color/text_primary"
+                                android:textSize="11sp" />
+
+                            <Button
+                                android:id="@+id/btnTempBalanced"
+                                android:layout_width="0dp"
+                                android:layout_height="34dp"
+                                android:layout_marginRight="5dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/bg_chip"
+                                android:text="Balanced"
+                                android:textAllCaps="false"
+                                android:textColor="@color/text_primary"
+                                android:textSize="11sp" />
+
+                            <Button
+                                android:id="@+id/btnTempCreative"
+                                android:layout_width="0dp"
+                                android:layout_height="34dp"
+                                android:layout_marginRight="6dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/bg_chip"
+                                android:text="Creative"
+                                android:textAllCaps="false"
+                                android:textColor="@color/text_primary"
                                 android:textSize="11sp" />
 
                             <EditText
                                 android:id="@+id/etSettingsTemp"
-                                android:layout_width="match_parent"
-                                android:layout_height="36dp"
+                                android:layout_width="60dp"
+                                android:layout_height="34dp"
                                 android:background="@drawable/bg_input"
+                                android:gravity="center"
                                 android:inputType="numberDecimal"
-                                android:paddingLeft="8dp"
-                                android:textColor="@color/text_primary"
+                                android:textColor="@color/accent_gold"
                                 android:textSize="12sp" />
                         </LinearLayout>
 
-                        <LinearLayout
-                            android:layout_width="0dp"
+                        <!-- Short-Term Memory (Context) -->
+                        <TextView
+                            android:id="@+id/tvLblCtx"
+                            android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:orientation="vertical">
+                            android:layout_marginTop="12dp"
+                            android:text="Short-Term Memory (Context)"
+                            android:textColor="@color/text_primary"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
 
-                            <TextView
-                                android:id="@+id/tvLblCtx"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="Context"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="11sp" />
+                        <TextView
+                            android:id="@+id/tvHelpCtx"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="How much of the current chat the AI holds in RAM at once. Keep at 512 on 1 GB RAM phones to avoid crashes."
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp" />
 
-                            <EditText
-                                android:id="@+id/etSettingsCtx"
-                                android:layout_width="match_parent"
-                                android:layout_height="36dp"
-                                android:background="@drawable/bg_input"
-                                android:inputType="number"
-                                android:paddingLeft="8dp"
-                                android:textColor="@color/text_primary"
-                                android:textSize="12sp" />
-                        </LinearLayout>
+                        <EditText
+                            android:id="@+id/etSettingsCtx"
+                            android:layout_width="100dp"
+                            android:layout_height="36dp"
+                            android:layout_marginTop="6dp"
+                            android:background="@drawable/bg_input"
+                            android:gravity="center"
+                            android:inputType="number"
+                            android:textColor="@color/accent_gold"
+                            android:textSize="13sp" />
+
+                        <Button
+                            android:id="@+id/btnSaveAiSettings"
+                            android:layout_width="match_parent"
+                            android:layout_height="40dp"
+                            android:layout_marginTop="12dp"
+                            android:background="@drawable/bg_btn_jade"
+                            android:text="Save AI Settings"
+                            android:textAllCaps="false"
+                            android:textColor="@color/text_primary"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
                     </LinearLayout>
 
-                    <Button
-                        android:id="@+id/btnSaveAiSettings"
-                        android:layout_width="match_parent"
-                        android:layout_height="38dp"
-                        android:layout_marginBottom="14dp"
-                        android:background="@color/bubble_user"
-                        android:text="Save AI Settings"
-                        android:textAllCaps="false"
-                        android:textColor="@color/text_primary"
-                        android:textSize="13sp" />
-
-                    <!-- Extra #4: Text Size Slider -->
-                    <TextView
-                        android:id="@+id/tvTextSizeLabel"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Text Size (A- / A+): 14sp"
-                        android:textColor="@color/accent_gold"
-                        android:textSize="13sp"
-                        android:textStyle="bold" />
-
-                    <SeekBar
-                        android:id="@+id/sbTextSize"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
-                        android:layout_marginBottom="14dp"
-                        android:max="10"
-                        android:progress="2" />
-
-                    <!-- MTG Database Section -->
-                    <TextView
-                        android:id="@+id/tvSecMtgTitle"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="MTG Offline Database"
-                        android:textColor="@color/accent_gold"
-                        android:textSize="14sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/tvSettingsMtgInfo"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
-                        android:layout_marginBottom="6dp"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="12sp" />
-
-                    <Button
-                        android:id="@+id/btnSettingsMtgUpdate"
-                        android:layout_width="match_parent"
-                        android:layout_height="40dp"
-                        android:layout_marginBottom="14dp"
-                        android:background="@drawable/bg_chip"
-                        android:text="Update MTG Database (Online)"
-                        android:textAllCaps="false"
-                        android:textColor="@color/accent_green"
-                        android:textSize="13sp"
-                        android:textStyle="bold" />
-
-                    <!-- Security & PIN Section (Extra #8) -->
-                    <TextView
-                        android:id="@+id/tvSecPinTitle"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="PIN Lock &amp; Auto-Lock"
-                        android:textColor="@color/accent_gold"
-                        android:textSize="14sp"
-                        android:textStyle="bold" />
-
+                    <!-- CARD 3: MTG DATABASE -->
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
-                        android:layout_marginBottom="6dp"
-                        android:orientation="horizontal">
+                        android:layout_marginBottom="12dp"
+                        android:background="@drawable/bg_card"
+                        android:orientation="vertical"
+                        android:padding="14dp">
 
-                        <Button
-                            android:id="@+id/btnSetPin"
-                            android:layout_width="0dp"
-                            android:layout_height="38dp"
-                            android:layout_marginRight="6dp"
-                            android:layout_weight="1"
-                            android:background="@drawable/bg_chip"
-                            android:text="Set / Change PIN"
-                            android:textAllCaps="false"
-                            android:textColor="@color/text_primary"
-                            android:textSize="12sp" />
+                        <TextView
+                            android:id="@+id/tvSecMtgTitle"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="MTG Offline Database"
+                            android:textColor="@color/accent_gold"
+                            android:textSize="15sp"
+                            android:textStyle="bold" />
 
-                        <Button
-                            android:id="@+id/btnDisablePin"
-                            android:layout_width="0dp"
-                            android:layout_height="38dp"
-                            android:layout_weight="1"
-                            android:background="@drawable/bg_chip"
-                            android:text="Disable PIN"
-                            android:textAllCaps="false"
+                        <TextView
+                            android:id="@+id/tvSettingsMtgInfo"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:layout_marginBottom="10dp"
                             android:textColor="@color/text_secondary"
                             android:textSize="12sp" />
+
+                        <Button
+                            android:id="@+id/btnSettingsMtgUpdate"
+                            android:layout_width="match_parent"
+                            android:layout_height="40dp"
+                            android:background="@drawable/bg_chip_jade"
+                            android:text="Update MTG Database (Online)"
+                            android:textAllCaps="false"
+                            android:textColor="@color/accent_green"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
                     </LinearLayout>
 
-                    <TextView
-                        android:id="@+id/tvAutoLockLabel"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Auto-Lock Timer"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="12sp" />
-
-                    <Spinner
-                        android:id="@+id/spAutoLock"
-                        android:layout_width="match_parent"
-                        android:layout_height="38dp"
-                        android:layout_marginTop="4dp"
-                        android:layout_marginBottom="14dp"
-                        android:background="@drawable/bg_input" />
-
-                    <!-- Extra #6: Backup / Restore -->
-                    <TextView
-                        android:id="@+id/tvSecBackupTitle"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Backup &amp; Data"
-                        android:textColor="@color/accent_gold"
-                        android:textSize="14sp"
-                        android:textStyle="bold" />
-
+                    <!-- CARD 4: SECURITY, DISPLAY & BACKUP -->
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
-                        android:layout_marginBottom="8dp"
-                        android:orientation="horizontal">
+                        android:layout_marginBottom="20dp"
+                        android:background="@drawable/bg_card"
+                        android:orientation="vertical"
+                        android:padding="14dp">
 
-                        <Button
-                            android:id="@+id/btnExportBackup"
-                            android:layout_width="0dp"
-                            android:layout_height="38dp"
-                            android:layout_marginRight="6dp"
-                            android:layout_weight="1"
-                            android:background="@drawable/bg_chip"
-                            android:text="Export Backup"
-                            android:textAllCaps="false"
-                            android:textColor="@color/text_primary"
+                        <TextView
+                            android:id="@+id/tvSecPinTitle"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Security, Display &amp; Backup"
+                            android:textColor="@color/accent_gold"
+                            android:textSize="15sp"
+                            android:textStyle="bold" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:layout_marginBottom="8dp"
+                            android:orientation="horizontal">
+
+                            <Button
+                                android:id="@+id/btnSetPin"
+                                android:layout_width="0dp"
+                                android:layout_height="38dp"
+                                android:layout_marginRight="6dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/bg_chip"
+                                android:text="Set / Change PIN"
+                                android:textAllCaps="false"
+                                android:textColor="@color/text_primary"
+                                android:textSize="12sp" />
+
+                            <Button
+                                android:id="@+id/btnDisablePin"
+                                android:layout_width="0dp"
+                                android:layout_height="38dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/bg_chip"
+                                android:text="Disable PIN"
+                                android:textAllCaps="false"
+                                android:textColor="@color/text_secondary"
+                                android:textSize="12sp" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/tvAutoLockLabel"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Auto-Lock Timer"
+                            android:textColor="@color/text_secondary"
                             android:textSize="12sp" />
 
-                        <Button
-                            android:id="@+id/btnImportBackup"
-                            android:layout_width="0dp"
+                        <Spinner
+                            android:id="@+id/spAutoLock"
+                            android:layout_width="match_parent"
                             android:layout_height="38dp"
-                            android:layout_weight="1"
-                            android:background="@drawable/bg_chip"
-                            android:text="Restore Backup"
-                            android:textAllCaps="false"
+                            android:layout_marginTop="4dp"
+                            android:layout_marginBottom="12dp"
+                            android:background="@drawable/bg_input" />
+
+                        <TextView
+                            android:id="@+id/tvTextSizeLabel"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Text Size (A- / A+): 14sp"
                             android:textColor="@color/text_primary"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+
+                        <SeekBar
+                            android:id="@+id/sbTextSize"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:layout_marginBottom="12dp"
+                            android:max="10"
+                            android:progress="2" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginBottom="8dp"
+                            android:orientation="horizontal">
+
+                            <Button
+                                android:id="@+id/btnExportBackup"
+                                android:layout_width="0dp"
+                                android:layout_height="38dp"
+                                android:layout_marginRight="6dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/bg_chip"
+                                android:text="Export Backup"
+                                android:textAllCaps="false"
+                                android:textColor="@color/text_primary"
+                                android:textSize="12sp" />
+
+                            <Button
+                                android:id="@+id/btnImportBackup"
+                                android:layout_width="0dp"
+                                android:layout_height="38dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/bg_chip"
+                                android:text="Restore Backup"
+                                android:textAllCaps="false"
+                                android:textColor="@color/text_primary"
+                                android:textSize="12sp" />
+                        </LinearLayout>
+
+                        <Button
+                            android:id="@+id/btnDeleteAllChats"
+                            android:layout_width="match_parent"
+                            android:layout_height="38dp"
+                            android:background="@drawable/bg_chip"
+                            android:text="Delete All Chats"
+                            android:textAllCaps="false"
+                            android:textColor="@color/accent_red"
                             android:textSize="12sp" />
                     </LinearLayout>
-
-                    <Button
-                        android:id="@+id/btnDeleteAllChats"
-                        android:layout_width="match_parent"
-                        android:layout_height="38dp"
-                        android:layout_marginBottom="20dp"
-                        android:background="@drawable/bg_chip"
-                        android:text="Delete All Chats"
-                        android:textAllCaps="false"
-                        android:textColor="@color/accent_red"
-                        android:textSize="12sp" />
                 </LinearLayout>
             </ScrollView>
         </FrameLayout>
 
-        <View
+        <!-- Thin emerald active indicator bar -->
+        <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:background="@color/divider" />
+            android:layout_height="2dp"
+            android:background="@color/divider"
+            android:orientation="horizontal">
+
+            <View android:id="@+id/indChats" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@color/accent_green" />
+            <View android:id="@+id/indMtg" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@android:color/transparent" />
+            <View android:id="@+id/indDecks" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@android:color/transparent" />
+            <View android:id="@+id/indLife" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@android:color/transparent" />
+            <View android:id="@+id/indSettings" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@android:color/transparent" />
+        </LinearLayout>
 
         <!-- ==================== BOTTOM 5-TAB BAR ==================== -->
         <LinearLayout
@@ -1120,9 +1365,9 @@
         android:visibility="visible">
 
         <ImageView
-            android:layout_width="112dp"
-            android:layout_height="112dp"
-            android:layout_marginBottom="14dp"
+            android:layout_width="116dp"
+            android:layout_height="116dp"
+            android:layout_marginBottom="16dp"
             android:contentDescription="@string/app_name"
             android:src="@drawable/ic_tlamatini_emblem" />
 
@@ -1174,8 +1419,8 @@
             android:id="@+id/btnUnlock"
             android:layout_width="match_parent"
             android:layout_height="44dp"
-            android:layout_marginTop="10dp"
-            android:background="@color/bubble_user"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_btn_jade"
             android:text="Unlock"
             android:textAllCaps="false"
             android:textColor="@color/text_primary"
@@ -1187,7 +1432,7 @@
             android:layout_width="wrap_content"
             android:layout_height="34dp"
             android:layout_marginTop="16dp"
-            android:background="@drawable/bg_chip"
+            android:background="@drawable/bg_chip_gold"
             android:paddingLeft="14dp"
             android:paddingRight="14dp"
             android:text="English / Español"

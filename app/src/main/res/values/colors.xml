@@ -1,16 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Unified Obsidian + Jade + Aztec Gold Palette -->
     <color name="bg_dark">#0F1419</color>
-    <color name="bg_header">#151D24</color>
-    <color name="bg_card">#1B2530</color>
-    <color name="bg_input">#1C2733</color>
-    <color name="bubble_user">#1F6FEB</color>
-    <color name="bubble_assistant">#1E2833</color>
-    <color name="text_primary">#F0F4F8</color>
-    <color name="text_secondary">#9FB0C0</color>
+    <color name="bg_header">#141A20</color>
+    <color name="bg_card">#171F26</color>
+    <color name="bg_input">#1A232C</color>
+    <color name="bg_dialog">#161E25</color>
+    <color name="bubble_user">#1E5C45</color>
+    <color name="bubble_assistant">#1A232B</color>
+    <color name="text_primary">#F2F5F8</color>
+    <color name="text_secondary">#9AAAB8</color>
     <color name="accent_green">#2ECC71</color>
+    <color name="accent_jade">#1F7A56</color>
     <color name="accent_gold">#D4AF37</color>
     <color name="accent_red">#E74C3C</color>
-    <color name="divider">#2B3845</color>
-    <color name="chip_bg">#22303D</color>
+    <color name="divider">#26323D</color>
+    <color name="chip_bg">#1F2A33</color>
+    <color name="chip_active">#1E5C45</color>
 </resources>

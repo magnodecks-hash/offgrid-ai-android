@@ -11,10 +11,11 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Local SQLite storage for:
- *  - Multiple encrypted chat threads & messages
+ *  - Multiple AES-256 encrypted chat threads (with pinning & preview support)
  *  - Encrypted long-term cross-chat memory notes
  *  - MTG Decks & card quantities
  *  - Full JSON Backup / Restore
@@ -24,7 +25,10 @@ public class AppDatabase extends SQLiteOpenHelper {
     public static class ChatThread {
         public long id;
         public String title;
+        public String lastPreview;
         public long updatedAt;
+        public boolean pinned;
+        public int userMsgCount;
     }
 
     public static class MemoryNote {
@@ -49,7 +53,7 @@ public class AppDatabase extends SQLiteOpenHelper {
     }
 
     private static final String DB_NAME = "tlamatini_user.db";
-    private static final int DB_VERSION = 1;
+    private static final int DB_VERSION = 2;
 
     private final SecurityManager sec;
 
@@ -63,7 +67,8 @@ public class AppDatabase extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE chats (" +
                 "id INTEGER PRIMARY KEY AUTOINCREMENT," +
                 "title TEXT NOT NULL," +
-                "updated_at INTEGER NOT NULL)");
+                "updated_at INTEGER NOT NULL," +
+                "pinned INTEGER NOT NULL DEFAULT 0)");
 
         db.execSQL("CREATE TABLE messages (" +
                 "id INTEGER PRIMARY KEY AUTOINCREMENT," +
@@ -96,7 +101,11 @@ public class AppDatabase extends SQLiteOpenHelper {
 
     @Override
     public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-        // Initial v2 schema
+        if (oldVersion < 2) {
+            try {
+                db.execSQL("ALTER TABLE chats ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0");
+            } catch (Exception ignored) { }
+        }
     }
 
     // ==================== CHATS ====================
@@ -106,6 +115,7 @@ public class AppDatabase extends SQLiteOpenHelper {
         ContentValues cv = new ContentValues();
         cv.put("title", sec.encrypt(title));
         cv.put("updated_at", System.currentTimeMillis());
+        cv.put("pinned", 0);
         return db.insert("chats", null, cv);
     }
 
@@ -114,6 +124,13 @@ public class AppDatabase extends SQLiteOpenHelper {
         ContentValues cv = new ContentValues();
         cv.put("title", sec.encrypt(newTitle));
         cv.put("updated_at", System.currentTimeMillis());
+        db.update("chats", cv, "id = ?", new String[]{String.valueOf(chatId)});
+    }
+
+    public void setChatPinned(long chatId, boolean pinned) {
+        SQLiteDatabase db = getWritableDatabase();
+        ContentValues cv = new ContentValues();
+        cv.put("pinned", pinned ? 1 : 0);
         db.update("chats", cv, "id = ?", new String[]{String.valueOf(chatId)});
     }
 
@@ -129,22 +146,65 @@ public class AppDatabase extends SQLiteOpenHelper {
         db.delete("chats", null, null);
     }
 
-    public List<ChatThread> listChats() {
+    public int countUserMessages(long chatId) {
+        SQLiteDatabase db = getReadableDatabase();
+        Cursor c = db.rawQuery(
+                "SELECT COUNT(*) FROM messages WHERE chat_id = ? AND role = ?",
+                new String[]{String.valueOf(chatId), String.valueOf(ChatMessage.ROLE_USER)}
+        );
+        try {
+            return c.moveToFirst() ? c.getInt(0) : 0;
+        } finally {
+            c.close();
+        }
+    }
+
+    public List<ChatThread> listChats(String searchFilter) {
         List<ChatThread> out = new ArrayList<>();
         SQLiteDatabase db = getReadableDatabase();
-        Cursor c = db.rawQuery("SELECT id, title, updated_at FROM chats ORDER BY updated_at DESC", null);
+        String filter = (searchFilter == null) ? "" : searchFilter.trim().toLowerCase(Locale.US);
+
+        Cursor c = db.rawQuery(
+                "SELECT id, title, updated_at, pinned FROM chats ORDER BY pinned DESC, updated_at DESC",
+                null
+        );
         try {
             while (c.moveToNext()) {
                 ChatThread t = new ChatThread();
                 t.id = c.getLong(0);
                 t.title = sec.decrypt(c.getString(1));
                 t.updatedAt = c.getLong(2);
+                t.pinned = c.getInt(3) == 1;
+                t.lastPreview = getLastPreview(db, t.id);
+                t.userMsgCount = countUserMessages(t.id);
+
+                if (filter.length() > 0) {
+                    boolean matchTitle = t.title.toLowerCase(Locale.US).contains(filter);
+                    boolean matchPreview = t.lastPreview.toLowerCase(Locale.US).contains(filter);
+                    if (!matchTitle && !matchPreview) continue;
+                }
                 out.add(t);
             }
         } finally {
             c.close();
         }
         return out;
+    }
+
+    private String getLastPreview(SQLiteDatabase db, long chatId) {
+        Cursor c = db.rawQuery(
+                "SELECT content FROM messages WHERE chat_id = ? ORDER BY id DESC LIMIT 1",
+                new String[]{String.valueOf(chatId)}
+        );
+        try {
+            if (c.moveToFirst()) {
+                String txt = sec.decrypt(c.getString(0)).replace('\n', ' ').trim();
+                return txt.length() > 90 ? txt.substring(0, 90) + "…" : txt;
+            }
+            return "";
+        } finally {
+            c.close();
+        }
     }
 
     public long addMessage(long chatId, int role, String content) {
@@ -329,9 +389,10 @@ public class AppDatabase extends SQLiteOpenHelper {
         root.put("exported_at", System.currentTimeMillis());
 
         JSONArray chatsArr = new JSONArray();
-        for (ChatThread t : listChats()) {
+        for (ChatThread t : listChats("")) {
             JSONObject cObj = new JSONObject();
             cObj.put("title", t.title);
+            cObj.put("pinned", t.pinned);
             cObj.put("updated_at", t.updatedAt);
             JSONArray mArr = new JSONArray();
             for (ChatMessage m : getMessages(t.id)) {
@@ -381,6 +442,9 @@ public class AppDatabase extends SQLiteOpenHelper {
             for (int i = 0; i < chatsArr.length(); i++) {
                 JSONObject cObj = chatsArr.getJSONObject(i);
                 long cid = createChat(cObj.optString("title", "Restored Chat"));
+                if (cObj.optBoolean("pinned", false)) {
+                    setChatPinned(cid, true);
+                }
                 JSONArray mArr = cObj.optJSONArray("messages");
                 if (mArr != null) {
                     for (int j = 0; j < mArr.length(); j++) {
