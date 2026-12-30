@@ -1,6 +1,7 @@
 package com.offgridai.app;
 
 import android.content.Context;
+import android.util.TypedValue;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -10,16 +11,34 @@ import android.widget.TextView;
 import java.util.List;
 
 /**
- * Lightweight ListView adapter compatible with Android 4.0 (API 14) through Android 15+.
+ * Lightweight ListView adapter with one-tap Copy on every bubble and dynamic font sizing.
  */
 public class ChatAdapter extends BaseAdapter {
 
+    public interface OnCopyClickListener {
+        void onCopy(String text);
+    }
+
     private final LayoutInflater inflater;
     private final List<ChatMessage> messages;
+    private final OnCopyClickListener copyListener;
+    private float textSizeSp = 14f;
+    private String copyLabel = "Copy";
 
-    public ChatAdapter(Context context, List<ChatMessage> messages) {
+    public ChatAdapter(Context context, List<ChatMessage> messages, OnCopyClickListener copyListener) {
         this.inflater = LayoutInflater.from(context);
         this.messages = messages;
+        this.copyListener = copyListener;
+    }
+
+    public void setTextSizeSp(float sp) {
+        this.textSizeSp = sp;
+        notifyDataSetChanged();
+    }
+
+    public void setCopyLabel(String label) {
+        this.copyLabel = label;
+        notifyDataSetChanged();
     }
 
     @Override
@@ -49,7 +68,7 @@ public class ChatAdapter extends BaseAdapter {
 
     @Override
     public View getView(int position, View convertView, ViewGroup parent) {
-        ChatMessage msg = messages.get(position);
+        final ChatMessage msg = messages.get(position);
         ViewHolder holder;
 
         if (convertView == null) {
@@ -59,16 +78,31 @@ public class ChatAdapter extends BaseAdapter {
             convertView = inflater.inflate(layoutId, parent, false);
             holder = new ViewHolder();
             holder.textView = convertView.findViewById(R.id.tvMessage);
+            holder.btnCopy = convertView.findViewById(R.id.btnCopyMsg);
             convertView.setTag(holder);
         } else {
             holder = (ViewHolder) convertView.getTag();
         }
 
         holder.textView.setText(msg.text);
+        holder.textView.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSizeSp);
+
+        if (holder.btnCopy != null) {
+            holder.btnCopy.setText(copyLabel);
+            holder.btnCopy.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (copyListener != null) {
+                        copyListener.onCopy(msg.text);
+                    }
+                }
+            });
+        }
         return convertView;
     }
 
     private static class ViewHolder {
         TextView textView;
+        TextView btnCopy;
     }
 }

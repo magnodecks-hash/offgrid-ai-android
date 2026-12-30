@@ -1,8 +1,8 @@
 package com.offgridai.app;
 
 /**
- * Lightweight JNI bridge to the bundled static llama.cpp native library.
- * Zero network code, 100% offline.
+ * Lightweight JNI bridge to the bundled static llama.cpp native library
+ * and native C++ case-sensitive activation / cryptographic hashing routines.
  */
 public class LlamaEngine {
 
@@ -39,4 +39,9 @@ public class LlamaEngine {
             float repeatPenalty,
             TokenCallback callback
     );
+
+    // Native C++ case-sensitive authentication & key derivation
+    public native boolean nativeVerifyActivation(String candidate);
+    public native byte[] nativeDeriveStorageKey(String secret);
+    public native String nativeHashPin(String pin, String saltHex);
 }

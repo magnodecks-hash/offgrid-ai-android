@@ -1,42 +1,18 @@
-# OffGrid AI (Ultra-Light Offline Android Chat)
+# Tlamatini v2.0 — Offline AI & Verified MTG Companion for Android
 
-A **100% offline, free, off-the-grid AI chat app** with the AI model bundled directly inside the APK.
+**Tlamatini** *(Nahuatl for "The Wise One" / "Knower of Things")* is a 100% offline-first, uncensored AI chat app and verified **Magic: The Gathering** Oracle & Rulings companion designed for **Android 4.0+ (`minSdk = 14`, native engine API 16+) through Android 15+ (`targetSdk = 34`)**, tuned to stay **crash-safe on 1 GB RAM** devices.
 
-- **Zero `INTERNET` permission** — provably offline; no servers, no API keys, no telemetry.
-- **Bundled Ultra-Light model:** `SmolLM2-135M-Instruct-Q4_K_M.gguf` (~105 MB), downloaded automatically during the GitHub Actions build.
-- **Total APK size:** **~115–125 MB** (app + native `llama.cpp` engine for 32-bit & 64-bit ARM + bundled model).
-- **Android compatibility:**
-  - `minSdk = 14` (Android 4.0 Ice Cream Sandwich through 4.4.4 KitKat)
-  - `targetSdk = 34` (Android 14, and installs on Android 15+)
-  - Native ABIs: `armeabi-v7a` (32-bit ARM for older Android 4.x/5.x/8.x devices) and `arm64-v8a` (64-bit ARM for modern phones)
-- **Uncensored & customizable:** Editable System Prompt directly inside **Settings**, plus **Import Custom `.gguf` Model** to load any larger uncensored model from device storage (Downloads / SD card) on newer devices.
+## Highlights
 
-> **Note on Android 4.0–4.0.3 (API 14–15):** While the APK manifest specifies `minSdk = 14`, modern `llama.cpp` uses C++17 features compiled with **Android NDK r23c** (`android-16` / Android 4.1+ native target). On Android 4.1–4.4.4 KitKat and Android 5.0–15+, the native engine loads directly.
-
-## Features
-
-- Dark, high-contrast UI optimized for small low-resolution screens and modern phones.
-- Live streaming token generation with **Stop** button.
-- Long-press any message to copy it.
-- First launch extracts the bundled `model.gguf` from the APK to internal storage and memory-maps (`mmap`) it for lower RAM usage.
-- Adjustable **System Prompt**, **Max tokens**, **Temperature**, and **Context size** (default `1024`, safe for low-RAM devices).
-
-## How to Build the APK Using GitHub Actions
-
-1. Push this folder to a GitHub repository.
-2. Open the **Actions** tab on GitHub.
-3. Select **Build OffGrid AI APK** → click **Run workflow** (or push to `main`).
-   - Optionally override `model_url` with any direct Hugging Face `.gguf` download URL (for example, `SmolLM2-360M-Instruct` or an abliterated uncensored model).
-4. Wait ~5–8 minutes for the build to finish.
-5. Download **`OffGridAI-UltraLight-APK`** from the completed workflow run's **Artifacts** section.
-6. Unzip it and install `app-debug.apk` on your Android device (enable "Unknown sources" if prompted).
-
-## Local Build (Optional)
-
-```bash
-mkdir -p third_party app/src/main/assets
-git clone --depth 1 --branch b4600 https://github.com/ggml-org/llama.cpp.git third_party/llama.cpp
-curl -fL -o app/src/main/assets/model.gguf \
-  "https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q4_K_M.gguf"
-gradle assembleDebug
-```
+- **Crash-Safe Offline AI (1 GB RAM Tuned):** Bundles **`SmolLM2-360M-Instruct` (Q4_K_M, ~271 MB)** via static `llama.cpp` (`armeabi-v7a` + `arm64-v8a`) with low-RAM defaults (`ctx = 512`, `batch = 64`, `mmap = true`), zero app filtering, editable uncensored system prompt, and custom `.gguf` import.
+- **Preloaded Offline Scryfall MTG Database (~35,000+ Unique Cards + Official Rulings):**
+  - Pre-packed inside the APK (`mtg.db.gz`), extracted on first launch for instant offline search.
+  - **Strict Anti-Hallucination Rule:** Any MTG card/ruling query checks the local SQLite database first. Missing cards are never guessed — the app tells you to connect and update the internal database.
+  - **Built-In "Update MTG Database" Button:** Connects to Scryfall's official Bulk Data API **only** when you tap it.
+- **Deck Builder (`Decks` Tab):** Create/delete decks, verified database card suggestions by format, color identity & role (Lands, Ramp, Removal, Draw, Counterspells, Board Wipes, Creatures), plus plain-text Decklist Import & Copy.
+- **Native C++ Activation Lock & Daily PIN:**
+  - One-time **strictly case-sensitive** activation code verified via salted multi-round SHA-256 inside compiled native C++ (never stored in plain text).
+  - Optional daily 4–6 digit PIN + **Auto-Lock Timer** (`Immediate`, `1m`, `5m`, `15m`, `Never`).
+  - AES-256 encrypted local chats and long-term cross-chat memory notes.
+- **Bilingual American English & American Spanish (`EN | ES`):** Instant toggle in the header and lock screen.
+- **All 8 Extras Built In:** One-tap Copy/Paste everywhere, Plain-Text Deck Import/Export, Built-in 2–4 Player Life Counter & Coin/D6/D20 Dice Roller, Text Size Slider (`A- / A+`), Quick Action Chips, JSON Backup & Restore, One-Tap **Free RAM (Unload AI)** button, and Auto-Lock Timer.

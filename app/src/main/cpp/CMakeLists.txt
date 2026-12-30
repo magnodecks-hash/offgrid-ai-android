@@ -33,6 +33,7 @@ add_subdirectory("${LLAMA_CPP_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/llama.cpp")
 
 add_library(offgridai SHARED
     llama_jni.cpp
+    auth_native.cpp
 )
 
 target_include_directories(offgridai PRIVATE
