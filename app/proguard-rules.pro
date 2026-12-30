@@ -1,0 +1,2 @@
+-keep class com.offgridai.app.LlamaEngine { *; }
+-keep class com.offgridai.app.LlamaEngine$TokenCallback { *; }

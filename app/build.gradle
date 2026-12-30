@@ -1,0 +1,86 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.offgridai.app'
+    compileSdk 34
+    ndkVersion '23.2.8568313'
+
+    defaultConfig {
+        applicationId "com.offgridai.app"
+        // Android 4.0 (Ice Cream Sandwich, API 14) through Android 15+
+        minSdk 14
+        targetSdk 34
+        versionCode 1
+        versionName "1.0.0"
+
+        // Support both 32-bit ARM (Android 4.x, JP4/JP5/JP6S) and 64-bit ARM (Android 5–15+)
+        ndk {
+            abiFilters 'armeabi-v7a', 'arm64-v8a'
+        }
+
+        externalNativeBuild {
+            cmake {
+                arguments "-DANDROID_STL=c++_static",
+                          "-DANDROID_PLATFORM=android-16",
+                          "-DGGML_OPENMP=OFF",
+                          "-DGGML_LLAMAFILE=OFF",
+                          "-DGGML_NATIVE=OFF",
+                          "-DGGML_VULKAN=OFF",
+                          "-DGGML_CUDA=OFF",
+                          "-DGGML_METAL=OFF",
+                          "-DGGML_BLAS=OFF",
+                          "-DLLAMA_CURL=OFF",
+                          "-DLLAMA_BUILD_TESTS=OFF",
+                          "-DLLAMA_BUILD_EXAMPLES=OFF",
+                          "-DLLAMA_BUILD_SERVER=OFF",
+                          "-DLLAMA_BUILD_COMMON=OFF",
+                          "-DBUILD_SHARED_LIBS=OFF"
+                cppFlags "-std=c++17 -O3 -fno-exceptions -fno-rtti"
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+        debug {
+            debuggable true
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    externalNativeBuild {
+        cmake {
+            path "src/main/cpp/CMakeLists.txt"
+            version "3.22.1"
+        }
+    }
+
+    androidResources {
+        noCompress 'gguf'
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
+
+dependencies {
+    // Last AppCompat line with full minSdk 14 (Android 4.0) support
+    implementation 'androidx.appcompat:appcompat:1.6.1'
+}

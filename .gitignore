@@ -1,0 +1,13 @@
+# Build outputs
+.gradle/
+build/
+app/build/
+app/.cxx/
+local.properties
+*.iml
+.idea/
+.DS_Store
+
+# External large dependencies downloaded by GitHub Actions
+third_party/
+app/src/main/assets/*.gguf
