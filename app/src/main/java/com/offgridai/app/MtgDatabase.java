@@ -208,9 +208,9 @@ public class MtgDatabase {
         int currentVer = getAppVersionCode();
         int extractedVer = metaPrefs.getInt(KEY_EXTRACTED_VER, 0);
         if (extractedVer < currentVer) {
-            // If user manually updated a v2 schema DB already, keep it; otherwise upgrade from bundled asset!
+            // If user manually updated a v3 playable-only DB already, keep it; otherwise upgrade from bundled asset!
             String manualAt = metaPrefs.getString(KEY_MANUAL_UPDATE, "");
-            if (manualAt.length() == 0 || !hasV2Schema(dbFile)) {
+            if (manualAt.length() == 0 || !hasV3Schema(dbFile)) {
                 return true;
             }
             metaPrefs.edit().putInt(KEY_EXTRACTED_VER, currentVer).apply();
@@ -218,7 +218,7 @@ public class MtgDatabase {
         return false;
     }
 
-    private boolean hasV2Schema(File f) {
+    private boolean hasV3Schema(File f) {
         SQLiteDatabase test = null;
         Cursor c = null;
         try {
@@ -227,7 +227,7 @@ public class MtgDatabase {
                     SQLiteDatabase.OPEN_READONLY | SQLiteDatabase.NO_LOCALIZED_COLLATORS);
             c = test.rawQuery("SELECT value FROM meta WHERE key = 'schema_version'", null);
             if (c.moveToFirst()) {
-                return "2".equals(c.getString(0));
+                return "3".equals(c.getString(0));
             }
             return false;
         } catch (Exception e) {
@@ -375,8 +375,9 @@ public class MtgDatabase {
         Cursor c = null;
         try {
             c = db.rawQuery(
-                    CARD_SELECT_V2 + "FROM cards WHERE name_lower = ? OR name_lower LIKE ? LIMIT 1",
-                    new String[]{lower, lower + " // %"}
+                    CARD_SELECT_V2 + "FROM cards WHERE name_lower = ? OR name_lower LIKE ? " +
+                            "ORDER BY CASE WHEN name_lower = ? THEN 0 ELSE 1 END, cmc ASC LIMIT 1",
+                    new String[]{lower, lower + " // %", lower}
             );
             if (c.moveToFirst()) {
                 return readCard(c);
@@ -595,6 +596,10 @@ public class MtgDatabase {
      * or Deck-Building Guides relevant to a user's MTG chat prompt.
      */
     public synchronized String findRulesOrGuidesForPrompt(String prompt) {
+        return findRulesOrGuidesForPrompt(prompt, false);
+    }
+
+    public synchronized String findRulesOrGuidesForPrompt(String prompt, boolean alreadyFoundCard) {
         if (prompt == null || !ensureReady()) return "";
         String lower = prompt.toLowerCase(Locale.US);
         StringBuilder sb = new StringBuilder();
@@ -628,20 +633,27 @@ public class MtgDatabase {
             }
         }
 
-        // 3. Glossary term lookup (exact match against glossary table using 1-3 word phrases)
-        if (sb.length() == 0) {
+        // 3. Glossary term lookup (ONLY when no specific card was matched, and never on common everyday verbs/nouns!)
+        if (sb.length() == 0 && !alreadyFoundCard) {
             String cleaned = lower.replaceAll("[^a-z0-9\\s-]", " ").trim();
             String[] words = cleaned.split("\\s+");
             Set<String> stop = new HashSet<>(Arrays.asList(
                     "what", "does", "do", "how", "work", "works", "mean", "means", "in", "mtg",
-                    "magic", "the", "a", "an", "is", "are", "explain", "card", "rule", "rules",
-                    "que", "hace", "como", "funciona", "significa", "regla", "reglas", "en"
+                    "magic", "the", "a", "an", "is", "are", "explain", "card", "cards", "rule", "rules",
+                    "que", "hace", "como", "funciona", "significa", "regla", "reglas", "en",
+                    "play", "cast", "draw", "turn", "time", "control", "cost", "damage", "die", "dies",
+                    "discard", "effect", "game", "hand", "land", "life", "mana", "move", "name",
+                    "object", "owner", "pay", "phase", "player", "power", "put", "reveal", "sacrifice",
+                    "search", "shuffle", "source", "spell", "step", "tap", "target", "text", "type",
+                    "win", "lose", "zone", "attack", "block", "choice", "choose", "color", "copy",
+                    "counter", "create", "deal", "destroy", "enter", "exile", "fight", "gain", "leave",
+                    "look", "permanent", "prevent", "return", "skip", "spend", "untap", "deck", "use"
             ));
             Cursor c = null;
             try {
                 int hits = 0;
-                for (int n = Math.min(3, words.length); n >= 1 && hits < 2; n--) {
-                    for (int i = 0; i + n <= words.length && hits < 2; i++) {
+                for (int n = Math.min(3, words.length); n >= 1 && hits < 1; n--) {
+                    for (int i = 0; i + n <= words.length && hits < 1; i++) {
                         StringBuilder ph = new StringBuilder();
                         boolean allStop = true;
                         for (int j = 0; j < n; j++) {
@@ -651,7 +663,7 @@ public class MtgDatabase {
                         }
                         if (allStop) continue;
                         String term = ph.toString();
-                        if (n == 1 && term.length() < 4) continue;
+                        if (n == 1 && (term.length() < 5 || stop.contains(term))) continue;
                         c = db.rawQuery("SELECT term, definition FROM glossary WHERE term_lower = ? LIMIT 1", new String[]{term});
                         if (c.moveToFirst()) {
                             sb.append("[VERIFIED • WotC Official Glossary]\n")
@@ -921,7 +933,7 @@ public class MtgDatabase {
             tmpDb.execSQL("CREATE INDEX idx_rulings_oracle ON rulings(oracle_id)");
             tmpDb.execSQL("CREATE INDEX idx_glossary_lower ON glossary(term_lower)");
 
-            tmpDb.execSQL("INSERT OR REPLACE INTO meta VALUES ('schema_version', '2')");
+            tmpDb.execSQL("INSERT OR REPLACE INTO meta VALUES ('schema_version', '3')");
             tmpDb.execSQL("INSERT OR REPLACE INTO meta VALUES ('updated_at', ?)", new Object[]{updatedAt});
             tmpDb.execSQL("INSERT OR REPLACE INTO meta VALUES ('card_count', ?)", new Object[]{String.valueOf(cardCount)});
             tmpDb.execSQL("INSERT OR REPLACE INTO meta VALUES ('ruling_count', ?)", new Object[]{String.valueOf(rulingCount)});
@@ -1100,6 +1112,16 @@ public class MtgDatabase {
                 if (!line.startsWith("{")) continue;
 
                 JSONObject card = new JSONObject(line);
+                String layout = card.optString("layout", "").toLowerCase(Locale.US);
+                if ("art_series".equals(layout) || "token".equals(layout) || "double_faced_token".equals(layout)
+                        || "emblem".equals(layout) || "planar".equals(layout)
+                        || "scheme".equals(layout) || "vanguard".equals(layout)) {
+                    continue;
+                }
+                String typeLineCheck = card.optString("type_line", "").trim();
+                if ("Card".equals(typeLineCheck) || "Card // Card".equals(typeLineCheck)) {
+                    continue;
+                }
                 String oracleId = card.optString("oracle_id", "");
                 if (oracleId.length() == 0) {
                     JSONArray faces = card.optJSONArray("card_faces");

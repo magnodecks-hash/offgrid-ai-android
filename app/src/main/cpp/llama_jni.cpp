@@ -327,10 +327,11 @@ Java_com_offgridai_app_LlamaEngine_nativeGenerate(
     }
 
     int generated = 0;
+    const int hard_limit = max_tokens + 80;
     std::string pending_utf8;
     std::string stop_check;
 
-    while (generated < max_tokens && n_pos < g_state->n_ctx) {
+    while (generated < hard_limit && n_pos < g_state->n_ctx) {
         if (g_state->stop_flag.load()) {
             break;
         }
@@ -342,6 +343,7 @@ Java_com_offgridai_app_LlamaEngine_nativeGenerate(
             break;
         }
 
+        bool hit_sentence_end = false;
         char piece[128];
         int len = llama_token_to_piece(g_state->vocab, tok, piece, sizeof(piece) - 1, 0, true);
         if (len > 0) {
@@ -362,6 +364,15 @@ Java_com_offgridai_app_LlamaEngine_nativeGenerate(
             // Also skip stray control-tag pieces cleanly
             if (chunk == "<|im_end|>" || chunk == "<|im_start|>" || chunk == "<|endoftext|>") {
                 break;
+            }
+
+            if (generated >= max_tokens) {
+                for (char ch : chunk) {
+                    if (ch == '.' || ch == '!' || ch == '?' || ch == '\n') {
+                        hit_sentence_end = true;
+                        break;
+                    }
+                }
             }
 
             pending_utf8 += chunk;
@@ -398,9 +409,15 @@ Java_com_offgridai_app_LlamaEngine_nativeGenerate(
             }
         }
 
+        n_pos++;
+        generated++;
+        if (hit_sentence_end) {
+            break;
+        }
+
         batch.n_tokens = 1;
         batch.token[0]     = tok;
-        batch.pos[0]       = n_pos;
+        batch.pos[0]       = n_pos - 1;
         batch.n_seq_id[0]  = 1;
         batch.seq_id[0][0] = 0;
         batch.logits[0]    = 1;
@@ -411,8 +428,6 @@ Java_com_offgridai_app_LlamaEngine_nativeGenerate(
             LOGE("%s", g_last_error.c_str());
             break;
         }
-        n_pos++;
-        generated++;
     }
 
     llama_sampler_free(smpl);

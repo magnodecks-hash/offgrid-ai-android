@@ -227,6 +227,21 @@
                             android:textStyle="bold" />
 
                         <Button
+                            android:id="@+id/btnChatHistory"
+                            android:layout_width="wrap_content"
+                            android:layout_height="32dp"
+                            android:layout_marginRight="6dp"
+                            android:background="@drawable/bg_chip"
+                            android:minWidth="0dp"
+                            android:paddingLeft="9dp"
+                            android:paddingRight="9dp"
+                            android:text="Fresh"
+                            android:textAllCaps="false"
+                            android:textColor="@color/accent_green"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+
+                        <Button
                             android:id="@+id/btnMemoryInChat"
                             android:layout_width="wrap_content"
                             android:layout_height="32dp"

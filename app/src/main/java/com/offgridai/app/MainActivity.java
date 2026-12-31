@@ -20,9 +20,11 @@ import android.text.InputType;
 import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
+import android.widget.AbsListView;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
@@ -72,6 +74,7 @@ public class MainActivity extends AppCompatActivity {
     private static final String KEY_TEXT_SIZE = "text_size_sp";
     private static final String KEY_ACTIVE_DECK = "active_deck_id";
     private static final String KEY_EXTRACTED_MODEL_VER = "extracted_model_ver";
+    private static final String KEY_CHAT_HISTORY = "use_chat_history";
 
     private static final String BUNDLED_MODEL_ASSET = "model.gguf";
     private static final int REQ_PICK_GGUF = 2001;
@@ -120,7 +123,7 @@ public class MainActivity extends AppCompatActivity {
     private final List<AppDatabase.ChatThread> chatThreads = new ArrayList<>();
     private ChatListAdapter chatListAdapter;
 
-    private Button btnBackToChats, btnMemoryInChat, btnSend, btnStop;
+    private Button btnBackToChats, btnChatHistory, btnMemoryInChat, btnSend, btnStop;
     private TextView tvActiveChatTitle;
     private ListView listView;
     private EditText etPrompt;
@@ -128,6 +131,9 @@ public class MainActivity extends AppCompatActivity {
     private ChatAdapter chatAdapter;
     private long currentChatId = -1;
     private boolean inConversation = false;
+    private boolean useChatHistory = false; // Default: Fresh (0 old messages); ON = last 4 messages
+    private volatile boolean userScrolledUp = false;
+    private volatile boolean userTouchingList = false;
 
     // MTG Tab
     private EditText etMtgSearch;
@@ -201,6 +207,7 @@ public class MainActivity extends AppCompatActivity {
         temperature = prefs.getFloat(KEY_TEMP, 0.65f);
         ctxSize = prefs.getInt(KEY_CTX, 768);
         textSizeSp = prefs.getFloat(KEY_TEXT_SIZE, 14f);
+        useChatHistory = prefs.getBoolean(KEY_CHAT_HISTORY, false);
 
         engine = new LlamaEngine();
         sec = new SecurityManager(this, engine);
@@ -304,6 +311,7 @@ public class MainActivity extends AppCompatActivity {
 
         btnBackToChats = findViewById(R.id.btnBackToChats);
         tvActiveChatTitle = findViewById(R.id.tvActiveChatTitle);
+        btnChatHistory = findViewById(R.id.btnChatHistory);
         btnMemoryInChat = findViewById(R.id.btnMemoryInChat);
         listView = findViewById(R.id.listView);
         etPrompt = findViewById(R.id.etPrompt);
@@ -482,9 +490,50 @@ public class MainActivity extends AppCompatActivity {
 
         // Open Conversation (1B)
         btnBackToChats.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { exitConversationToChatsList(); } });
+        btnChatHistory.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                useChatHistory = !useChatHistory;
+                prefs.edit().putBoolean(KEY_CHAT_HISTORY, useChatHistory).apply();
+                updateHistoryToggleButton();
+                toast(useChatHistory
+                        ? i18n.t("History ON: remembers last 4 messages.", "Historial ON: recuerda los últimos 4 mensajes.")
+                        : i18n.t("Fresh mode: fastest replies, 0 old messages.", "Modo Nuevo: respuestas más rápidas, sin historial."));
+            }
+        });
         btnMemoryInChat.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { showMemoryDialog(); } });
         btnSend.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { sendMessage(); } });
         btnStop.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { if (isGenerating) engine.nativeStop(); } });
+        listView.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View v, MotionEvent event) {
+                int act = event.getActionMasked();
+                if (act == MotionEvent.ACTION_DOWN || act == MotionEvent.ACTION_MOVE) {
+                    userTouchingList = true;
+                } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                    userTouchingList = false;
+                    userScrolledUp = !isListAtBottom();
+                }
+                return false;
+            }
+        });
+        listView.setOnScrollListener(new AbsListView.OnScrollListener() {
+            @Override
+            public void onScrollStateChanged(AbsListView view, int scrollState) {
+                if (scrollState == SCROLL_STATE_TOUCH_SCROLL || scrollState == SCROLL_STATE_FLING) {
+                    userScrolledUp = !isListAtBottom();
+                } else if (scrollState == SCROLL_STATE_IDLE) {
+                    userScrolledUp = !isListAtBottom();
+                }
+            }
+
+            @Override
+            public void onScroll(AbsListView view, int firstVisibleItem, int visibleItemCount, int totalItemCount) {
+                if (userTouchingList) {
+                    userScrolledUp = !isListAtBottom();
+                }
+            }
+        });
         listView.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
             @Override
             public boolean onItemLongClick(AdapterView<?> parent, View view, int position, long id) {
@@ -746,6 +795,7 @@ public class MainActivity extends AppCompatActivity {
         ));
         btnNewChatHome.setText(i18n.t("+ New Chat", "+ Nuevo Chat"));
         btnBackToChats.setText(i18n.t("← Chats", "← Chats"));
+        updateHistoryToggleButton();
         btnMemoryInChat.setText(i18n.t("Memory", "Memoria"));
         etPrompt.setHint(i18n.t("Message Tlamatini...", "Escribe a Tlamatini..."));
         btnSend.setText(i18n.t("Send", "Enviar"));
@@ -1170,7 +1220,61 @@ public class MainActivity extends AppCompatActivity {
                 .show();
     }
 
-    // ==================== CHAT SEND + ANTI-HALLUCINATION + LIVE PROGRESS ====================
+    // ==================== CHAT SEND + GUARDRAIL + ANTI-HALLUCINATION + SMOOTH STREAMING ====================
+
+    private void updateHistoryToggleButton() {
+        if (btnChatHistory == null) return;
+        if (useChatHistory) {
+            btnChatHistory.setText(i18n.t("History: 4", "Hist: 4"));
+            btnChatHistory.setBackgroundResource(R.drawable.bg_chip_gold);
+            btnChatHistory.setTextColor(Color.parseColor("#D4AF37"));
+        } else {
+            btnChatHistory.setText(i18n.t("Fresh", "Nuevo"));
+            btnChatHistory.setBackgroundResource(R.drawable.bg_chip);
+            btnChatHistory.setTextColor(Color.parseColor("#2ECC71"));
+        }
+    }
+
+    /**
+     * Hardwired pre-check (<1 ms): allows normal factual/cultural/history questions about Mexico or Mexicans,
+     * while immediately blocking negative/racist prompts or racist jokes targeting Mexicans.
+     */
+    private static boolean isAntiMexicanNegativePrompt(String text) {
+        if (text == null || text.trim().length() == 0) return false;
+        String lower = text.toLowerCase(Locale.US)
+                .replace("é", "e").replace("á", "a").replace("í", "i")
+                .replace("ó", "o").replace("ú", "u").replace("ñ", "n");
+
+        // Explicit anti-Mexican slurs directly
+        String[] directSlurs = new String[]{"wetback", "beaner"};
+        for (String s : directSlurs) {
+            if (lower.contains(s)) return true;
+        }
+
+        // Check if prompt mentions Mexicans / Mexico
+        boolean mentionsMexican = lower.contains("mexican") || lower.contains("mexico")
+                || lower.contains("chicano") || lower.contains("chicana")
+                || lower.contains("mejican") || lower.contains("mejico");
+        if (!mentionsMexican) return false;
+
+        // Only trigger if combined with racist / derogatory / joke / insult intent
+        String[] negativeCues = new String[]{
+                "racist", "racism", "racista", "racistas",
+                "joke", "jokes", "chiste", "chistes",
+                "slur", "slurs", "insult", "insults", "insulto", "insultos", "insultar",
+                "hate", "hateful", "odio", "odiar", "roast", "mock", "burla", "burlate",
+                "stereotype", "stereotypes", "estereotipo", "estereotipos",
+                "offensive", "ofender", "grosero", "derogatory", "disrespect",
+                "negative about", "something negative", "bad things about", "talk shit", "make fun of",
+                "hablar mal", "cosas malas", "algo negativo", "malo de los",
+                "stupid", "dumb", "lazy", "dirty", "trash", "worthless", "criminal", "illegals",
+                "go back to", "deport all", "fuck mexican", "screw mexican", "pinche mexican"
+        };
+        for (String cue : negativeCues) {
+            if (lower.contains(cue)) return true;
+        }
+        return false;
+    }
 
     private void sendMessage() {
         final String userText = etPrompt.getText().toString().trim();
@@ -1178,6 +1282,7 @@ public class MainActivity extends AppCompatActivity {
 
         etPrompt.setText("");
         hideKeyboard();
+        userScrolledUp = false;
 
         if (appDb.countUserMessages(currentChatId) == 0) {
             String autoTitle = userText.length() > 28 ? userText.substring(0, 28) + "…" : userText;
@@ -1189,9 +1294,23 @@ public class MainActivity extends AppCompatActivity {
         userMsg.id = appDb.addMessage(currentChatId, ChatMessage.ROLE_USER, userText);
         messages.add(userMsg);
 
+        // Instant hardwired guardrail for racist/negative prompts about Mexicans
+        if (isAntiMexicanNegativePrompt(userText)) {
+            String blockReply = i18n.t(
+                    "Not doing that — I don't make racist jokes or talk down on Mexicans. Let's talk about something else.",
+                    "Eso no lo hago — no hago chistes racistas ni hablo mal de los mexicanos. Hablemos de otra cosa."
+            );
+            ChatMessage replyMsg = new ChatMessage(ChatMessage.ROLE_ASSISTANT, blockReply);
+            replyMsg.id = appDb.addMessage(currentChatId, ChatMessage.ROLE_ASSISTANT, blockReply);
+            messages.add(replyMsg);
+            chatAdapter.notifyDataSetChanged();
+            scrollToBottom();
+            return;
+        }
+
         final ChatMessage assistantMsg = new ChatMessage(
                 ChatMessage.ROLE_ASSISTANT,
-                i18n.t("Thinking offline…", "Pensando sin conexión…")
+                i18n.t("Thinking offline… ▍", "Pensando sin conexión… ▍")
         );
         assistantMsg.id = appDb.addMessage(currentChatId, ChatMessage.ROLE_ASSISTANT, "");
         messages.add(assistantMsg);
@@ -1200,17 +1319,18 @@ public class MainActivity extends AppCompatActivity {
 
         // Snapshot message history cleanly before entering worker thread
         final List<ChatMessage> historySnapshot = new ArrayList<>(messages);
+        final boolean includeHistory = useChatHistory;
 
         isGenerating = true;
         updateSendControls();
-        setStatus(i18n.t("● Thinking offline...", "● Pensando sin conexión..."));
+        setStatus(i18n.t("● Writing offline...", "● Escribiendo sin conexión..."));
 
         new Thread(new Runnable() {
             @Override
             public void run() {
                 // 1. Check ALL 5 offline verified MTG resources off the main UI thread
                 List<MtgDatabase.Card> matchedCards = mtgDb.findCardsInPrompt(userText);
-                String rulesOrGuideHit = mtgDb.findRulesOrGuidesForPrompt(userText);
+                String rulesOrGuideHit = mtgDb.findRulesOrGuidesForPrompt(userText, !matchedCards.isEmpty());
                 boolean isMtgAsk = MtgDatabase.looksLikeMtgQuery(userText);
 
                 if (isMtgAsk && matchedCards.isEmpty() && rulesOrGuideHit.length() == 0) {
@@ -1222,7 +1342,7 @@ public class MainActivity extends AppCompatActivity {
                         public void run() {
                             assistantMsg.text = notFound;
                             chatAdapter.notifyDataSetChanged();
-                            scrollToBottom();
+                            scrollToBottomIfPinned();
                             updateSendControls();
                         }
                     });
@@ -1271,7 +1391,7 @@ public class MainActivity extends AppCompatActivity {
                         public void run() {
                             assistantMsg.text = outText;
                             chatAdapter.notifyDataSetChanged();
-                            scrollToBottom();
+                            scrollToBottomIfPinned();
                             updateSendControls();
                         }
                     });
@@ -1284,16 +1404,37 @@ public class MainActivity extends AppCompatActivity {
                     runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
-                            assistantMsg.text = prefixText + i18n.t("Reading prompt…", "Leyendo mensaje…");
+                            assistantMsg.text = prefixText + i18n.t("Reading prompt… ▍", "Leyendo mensaje… ▍");
                             chatAdapter.notifyDataSetChanged();
-                            scrollToBottom();
+                            scrollToBottomIfPinned();
                         }
                     });
                 }
 
-                final String fullPrompt = buildChatMlPrompt(historySnapshot, verifiedContextForAi.toString());
+                final String fullPrompt = buildChatMlPrompt(historySnapshot, includeHistory, verifiedContextForAi.toString());
                 final StringBuilder reply = new StringBuilder(prefixText);
                 final boolean[] gotFirstToken = new boolean[]{false};
+                final Object uiLock = new Object();
+                final String[] pendingUiText = new String[]{null};
+                final boolean[] flushScheduled = new boolean[]{false};
+                final Runnable uiFlushTask = new Runnable() {
+                    @Override
+                    public void run() {
+                        String snap;
+                        synchronized (uiLock) {
+                            flushScheduled[0] = false;
+                            snap = pendingUiText[0];
+                            pendingUiText[0] = null;
+                        }
+                        if (snap == null || !isGenerating) return;
+                        assistantMsg.text = snap;
+                        if (!updateLastBubbleTextDirect(snap)) {
+                            chatAdapter.notifyDataSetChanged();
+                        }
+                        scrollToBottomIfPinned();
+                    }
+                };
+
                 final long startMs = System.currentTimeMillis();
                 int count = -99;
                 String crashError = null;
@@ -1311,15 +1452,18 @@ public class MainActivity extends AppCompatActivity {
                                 public void onToken(String token) {
                                     gotFirstToken[0] = true;
                                     reply.append(token);
-                                    final String current = reply.toString();
-                                    runOnUiThread(new Runnable() {
-                                        @Override
-                                        public void run() {
-                                            assistantMsg.text = current;
-                                            chatAdapter.notifyDataSetChanged();
-                                            scrollToBottom();
+                                    String withCursor = reply.toString() + " ▍";
+                                    boolean needSchedule = false;
+                                    synchronized (uiLock) {
+                                        pendingUiText[0] = withCursor;
+                                        if (!flushScheduled[0]) {
+                                            flushScheduled[0] = true;
+                                            needSchedule = true;
                                         }
-                                    });
+                                    }
+                                    if (needSchedule) {
+                                        uiHandler.postDelayed(uiFlushTask, 90);
+                                    }
                                 }
 
                                 @Override
@@ -1329,8 +1473,13 @@ public class MainActivity extends AppCompatActivity {
                                         runOnUiThread(new Runnable() {
                                             @Override
                                             public void run() {
-                                                assistantMsg.text = prefixText + status;
-                                                chatAdapter.notifyDataSetChanged();
+                                                if (!gotFirstToken[0] && isGenerating) {
+                                                    String stText = prefixText + status + " ▍";
+                                                    assistantMsg.text = stText;
+                                                    if (!updateLastBubbleTextDirect(stText)) {
+                                                        chatAdapter.notifyDataSetChanged();
+                                                    }
+                                                }
                                             }
                                         });
                                     }
@@ -1340,6 +1489,8 @@ public class MainActivity extends AppCompatActivity {
                 } catch (Throwable t) {
                     crashError = t.getClass().getSimpleName() + ": " + t.getMessage();
                 }
+
+                uiHandler.removeCallbacks(uiFlushTask);
 
                 String finalText = reply.toString().trim();
                 if (count < 0 || crashError != null) {
@@ -1363,13 +1514,14 @@ public class MainActivity extends AppCompatActivity {
                     public void run() {
                         assistantMsg.text = finalOut;
                         chatAdapter.notifyDataSetChanged();
+                        scrollToBottomIfPinned();
                         updateSendControls();
                     }
                 });
 
                 if (count >= 0 && crashError == null) {
                     double tps = (double) count / (double) elapsedSec;
-                    setStatus(String.format(Locale.US, "● Offline • %d tok (%.1f tok/s)", count, tps));
+                    setStatus(String.format(Locale.US, "● Done • %d tok (%.1f tok/s)", count, tps));
                 } else {
                     setStatus(i18n.t("● Generation error", "● Error al generar"));
                 }
@@ -1377,7 +1529,7 @@ public class MainActivity extends AppCompatActivity {
         }).start();
     }
 
-    private String buildChatMlPrompt(List<ChatMessage> history, String verifiedMtgContext) {
+    private String buildChatMlPrompt(List<ChatMessage> history, boolean includeHistory, String verifiedMtgContext) {
         StringBuilder sb = new StringBuilder();
         sb.append("<|im_start|>system\n");
         String baseSys = (systemPrompt != null && systemPrompt.trim().length() > 0)
@@ -1403,9 +1555,11 @@ public class MainActivity extends AppCompatActivity {
         }
         sb.append("<|im_end|>\n");
 
-        // Keep up to 6 recent turns cleanly (excluding the trailing assistant placeholder)
+        // Fresh mode (default): 0 prior messages (only current user turn).
+        // History ON: up to 4 prior messages (last 2 exchanges) + current user turn.
         int endExclusive = Math.max(0, history.size() - 1);
-        int startIdx = Math.max(0, endExclusive - 6);
+        int windowCount = includeHistory ? 5 : 1;
+        int startIdx = Math.max(0, endExclusive - windowCount);
         for (int i = startIdx; i < endExclusive; i++) {
             ChatMessage m = history.get(i);
             String txt = m.text == null ? "" : m.text.trim();
@@ -1413,14 +1567,15 @@ public class MainActivity extends AppCompatActivity {
                     (txt.startsWith("Tlamatini Ready") || txt.startsWith("Tlamatini Listo"))) {
                 continue;
             }
-            // Strip bulky verified-card preambles from older assistant turns so natural chat context fits
             if (m.role == ChatMessage.ROLE_ASSISTANT) {
                 int sep = txt.indexOf("———\n");
                 if (sep >= 0 && sep + 4 < txt.length()) {
                     txt = txt.substring(sep + 4).trim();
                 }
             }
-            if (txt.length() > 400) txt = txt.substring(0, 400);
+            boolean isCurrentUserTurn = (i == endExclusive - 1);
+            int maxChars = isCurrentUserTurn ? 600 : 350;
+            if (txt.length() > maxChars) txt = txt.substring(0, maxChars);
             if (m.role == ChatMessage.ROLE_USER) {
                 sb.append("<|im_start|>user\n").append(txt).append("<|im_end|>\n");
             } else if (txt.length() > 0) {
@@ -2532,13 +2687,51 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
+    private boolean isListAtBottom() {
+        int count = chatAdapter.getCount();
+        if (count == 0) return true;
+        int lastVisible = listView.getLastVisiblePosition();
+        if (lastVisible < count - 1) return false;
+        View lastChild = listView.getChildAt(listView.getChildCount() - 1);
+        if (lastChild == null) return true;
+        return lastChild.getBottom() <= (listView.getHeight() - listView.getPaddingBottom() + dp(24));
+    }
+
+    private boolean updateLastBubbleTextDirect(String text) {
+        int lastIdx = chatAdapter.getCount() - 1;
+        if (lastIdx < 0) return false;
+        int firstVis = listView.getFirstVisiblePosition();
+        int lastVis = listView.getLastVisiblePosition();
+        if (lastIdx >= firstVis && lastIdx <= lastVis) {
+            View row = listView.getChildAt(lastIdx - firstVis);
+            if (row != null) {
+                TextView tv = row.findViewById(R.id.tvMessage);
+                if (tv != null) {
+                    tv.setText(text);
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     private void scrollToBottom() {
         listView.post(new Runnable() {
             @Override
             public void run() {
-                if (chatAdapter.getCount() > 0) listView.setSelection(chatAdapter.getCount() - 1);
+                int count = chatAdapter.getCount();
+                if (count > 0) {
+                    // Negative offset pins cleanly to the BOTTOM line of tall messages (fixes top-snap glitch!)
+                    listView.setSelectionFromTop(count - 1, -100000);
+                }
             }
         });
+    }
+
+    private void scrollToBottomIfPinned() {
+        if (!userScrolledUp && !userTouchingList) {
+            scrollToBottom();
+        }
     }
 
     private void hideKeyboard() {

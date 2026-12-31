@@ -177,7 +177,26 @@ def iter_records(path: str):
                     continue
 
 
+NON_PLAYABLE_LAYOUTS = {
+    "art_series",
+    "token",
+    "double_faced_token",
+    "emblem",
+    "planar",
+    "scheme",
+    "vanguard",
+}
+
+
 def extract_card_fields(card: dict):
+    # Skip non-playable booster inserts (Art Series, Tokens, Emblems, Card // Card memorabilia)
+    layout = (card.get("layout") or "").lower()
+    if layout in NON_PLAYABLE_LAYOUTS:
+        return None
+    type_line_raw = (card.get("type_line") or "").strip()
+    if type_line_raw in ("Card", "Card // Card"):
+        return None
+
     oracle_id = card.get("oracle_id")
     if not oracle_id:
         faces = card.get("card_faces") or []
@@ -442,16 +461,22 @@ def verify_built_db(out_bin: str, require_full: bool = True):
         sol = cur.execute(
             "SELECT name, mana_cost, type_line, oracle_text FROM cards WHERE name_lower = 'sol ring'"
         ).fetchone()
-        if not sol or sol[0] != "Sol Ring":
-            raise RuntimeError(f"Verification FAILED: 'Sol Ring' not found in built DB! Got: {sol}")
+        if not sol or sol[0] != "Sol Ring" or sol[2] != "Artifact" or sol[1] != "{1}":
+            raise RuntimeError(f"Verification FAILED: real 'Sol Ring' ({{1}} Artifact) not found! Got: {sol}")
+
+        junk_count = cur.execute(
+            "SELECT COUNT(*) FROM cards WHERE type_line IN ('Card', 'Card // Card')"
+        ).fetchone()[0]
+        if junk_count != 0:
+            raise RuntimeError(f"Verification FAILED: found {junk_count} non-playable Card // Card art inserts!")
 
         sol_rulings = cur.execute(
             "SELECT COUNT(*) FROM rulings r JOIN cards c ON r.oracle_id = c.oracle_id WHERE c.name_lower = 'sol ring'"
         ).fetchone()[0]
 
         if require_full:
-            if card_count < 35000:
-                raise RuntimeError(f"Verification FAILED: card_count={card_count} < 35000!")
+            if card_count < 28000:
+                raise RuntimeError(f"Verification FAILED: playable card_count={card_count} < 28000!")
             if ruling_count < 40000:
                 raise RuntimeError(f"Verification FAILED: ruling_count={ruling_count} < 40000!")
             if comp_rules_count < 100:
@@ -467,7 +492,7 @@ def verify_built_db(out_bin: str, require_full: bool = True):
 
         bin_mb = os.path.getsize(out_bin) / (1024 * 1024)
         summary = (
-            f"VERIFIED MTG DB ({bin_mb:.1f} MB): {card_count} cards, {ruling_count} rulings, "
+            f"VERIFIED MTG DB ({bin_mb:.1f} MB): {card_count} playable cards (0 art inserts), {ruling_count} rulings, "
             f"{comp_rules_count} comp rules, {glossary_count} glossary terms, "
             f"{format_count} format B&R lists, {guide_count} deck guides | "
             f"Sol Ring OK ({sol[1]} — {sol[2]}, {sol_rulings} rulings)"
@@ -677,7 +702,7 @@ def build_sqlite_db(
     cur.executemany(
         "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
         [
-            ("schema_version", "2"),
+            ("schema_version", "3"),
             ("updated_at", updated_at),
             ("card_count", str(card_count)),
             ("ruling_count", str(ruling_count)),
