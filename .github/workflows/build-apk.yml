@@ -83,6 +83,7 @@ jobs:
       - name: Build Tablet Fast APK — Tlamatini-v2.4.1-Fast135M.apk (SmolLM2-135M)
         run: |
           set -o pipefail
+          rm -rf app/build/outputs/apk app/build/intermediates/assets app/build/intermediates/compressed_assets app/build/intermediates/apk
           MODEL_135M="https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q4_K_M.gguf"
           echo "Downloading 135M Fast model..."
           curl -fL --retry 3 -o app/src/main/assets/model.gguf "$MODEL_135M"
@@ -95,15 +96,18 @@ jobs:
           fi
           cp app/build/outputs/apk/debug/app-debug.apk dist/Tlamatini-v2.4.1-Fast135M.apk
           python3 -c "
-          import zipfile
-          with zipfile.ZipFile('dist/Tlamatini-v2.4.1-Fast135M.apk') as z:
+          import os, zipfile
+          apk_path = 'dist/Tlamatini-v2.4.1-Fast135M.apk'
+          apk_sz = os.path.getsize(apk_path)
+          with zipfile.ZipFile(apk_path) as z:
               names = set(z.namelist())
               assert 'assets/mtg_db.bin' in names, 'Missing mtg_db.bin!'
               assert 'assets/model.gguf' in names, 'Missing model.gguf!'
               mi = z.getinfo('assets/model.gguf')
               di = z.getinfo('assets/mtg_db.bin')
               assert 80_000_000 < mi.file_size < 160_000_000, f'135M model unexpected size: {mi.file_size}'
-              print(f'::notice::Fast135M APK PASSED: model.gguf ({mi.file_size/1048576:.1f} MB) + mtg_db.bin ({di.file_size/1048576:.1f} MB)')
+              assert apk_sz < 165_000_000, f'Fast135M APK unexpectedly large: {apk_sz/1048576:.1f} MB'
+              print(f'::notice::Fast135M APK PASSED: APK={apk_sz/1048576:.1f} MB | model.gguf={mi.file_size/1048576:.1f} MB | mtg_db.bin={di.file_size/1048576:.1f} MB')
           "
           ls -lh dist/
 
