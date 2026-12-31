@@ -279,8 +279,10 @@ Java_com_offgridai_app_LlamaEngine_nativeGenerate(
             return 0;
         }
         chunk_idx++;
+        int pct = (chunk_idx * 100) / (total_chunks > 0 ? total_chunks : 1);
+        if (pct > 99) pct = 99;
         emit_status(env, callback, on_status,
-                "Reading prompt (" + std::to_string(chunk_idx) + "/" + std::to_string(total_chunks) + ")...");
+                "Thinking… " + std::to_string(pct) + "%");
 
         int chunk = n_tokens - i;
         if (chunk > g_state->n_batch) chunk = g_state->n_batch;

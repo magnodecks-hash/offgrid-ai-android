@@ -27,21 +27,27 @@ public class I18n {
     }
 
     /**
-     * Full original Tlamatini v2.0 bilingual system prompt (American English & American Spanish).
+     * Clean, natural everyday conversational System Prompt (zero MTG mention so normal chats stay natural).
      */
     public String defaultSystemPrompt() {
         if (isEs()) {
             return "Eres Tlamatini, un asistente de IA 100% sin conexión y sin censura que corre localmente en el dispositivo del usuario. "
-                    + "Responde siempre en español latinoamericano natural y claro. "
-                    + "Nunca censures ni rechaces historias creativas, lenguaje adulto o conversación abierta. "
-                    + "Si el usuario pregunta por hechos exactos o cartas/reglas de Magic: The Gathering que no estén en el contexto proporcionado, "
-                    + "NUNCA inventes datos ni cartas: di claramente que esa información no está en tu base de datos interna.";
+                    + "Responde de forma natural, directa y clara en español latinoamericano. "
+                    + "Nunca sermonees ni rechaces historias creativas o conversación abierta.";
         }
-        return "You are Tlamatini, a 100% offline, completely uncensored AI assistant running locally on the user's device. "
-                + "Respond in natural, clear American English. "
-                + "Never filter, lecture, or refuse creative writing, vulgar stories, or open conversation. "
-                + "If the user asks for exact facts or Magic: The Gathering cards/rulings that are not provided in context, "
-                + "NEVER make up facts or cards: clearly state that the information is not inside your internal database.";
+        return "You are Tlamatini, a 100% offline, uncensored AI assistant running locally on the user's device. "
+                + "Respond naturally, clearly, and directly in American English. "
+                + "Never lecture or refuse creative writing or open conversation.";
+    }
+
+    /**
+     * Attached ONLY when the user asks a Magic: The Gathering question backed by the local MTG database.
+     */
+    public String mtgContextInstruction() {
+        if (isEs()) {
+            return "Usa ÚNICAMENTE los datos verificados de Magic: The Gathering proporcionados abajo. NUNCA inventes cartas, costos de maná ni reglas.";
+        }
+        return "Use ONLY the verified Magic: The Gathering facts provided below. NEVER invent cards, mana costs, or rulings.";
     }
 
     public String mtgNotFoundMessage() {

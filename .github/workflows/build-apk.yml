@@ -78,29 +78,29 @@ jobs:
             done
             exit 1
           fi
-          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/Tlamatini-v2.3.0.apk
+          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/Tlamatini-v2.4.0.apk
           # Final APK integrity check: confirm assets/mtg_db.bin and assets/model.gguf are packed inside the APK
           python3 -c "
           import zipfile, sys
-          with zipfile.ZipFile('app/build/outputs/apk/debug/Tlamatini-v2.3.0.apk') as z:
+          with zipfile.ZipFile('app/build/outputs/apk/debug/Tlamatini-v2.4.0.apk') as z:
               names = set(z.namelist())
               assert 'assets/mtg_db.bin' in names, 'Missing assets/mtg_db.bin in APK!'
               assert 'assets/model.gguf' in names, 'Missing assets/model.gguf in APK!'
               db_info = z.getinfo('assets/mtg_db.bin')
               assert db_info.file_size > 10_000_000, f'mtg_db.bin too small: {db_info.file_size}'
-              print(f'::notice::APK Asset Check PASSED: assets/mtg_db.bin ({db_info.file_size/1048576:.1f} MB) + assets/model.gguf packed inside Tlamatini-v2.3.0.apk')
+              print(f'::notice::APK Asset Check PASSED: assets/mtg_db.bin ({db_info.file_size/1048576:.1f} MB) + assets/model.gguf packed inside Tlamatini-v2.4.0.apk')
           "
           ls -lh app/build/outputs/apk/debug/
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Tlamatini-v2.3.0
-          path: app/build/outputs/apk/debug/Tlamatini-v2.3.0.apk
+          name: Tlamatini-v2.4.0
+          path: app/build/outputs/apk/debug/Tlamatini-v2.4.0.apk
           retention-days: 30
 
       - name: Attach APK to Release (on version tags)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: app/build/outputs/apk/debug/Tlamatini-v2.3.0.apk
+          files: app/build/outputs/apk/debug/Tlamatini-v2.4.0.apk

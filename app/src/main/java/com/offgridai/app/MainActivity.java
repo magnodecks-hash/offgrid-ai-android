@@ -980,14 +980,16 @@ public class MainActivity extends AppCompatActivity {
             File f = new File(activeModelPath);
             if (f.exists() && f.length() > 1024 * 1024) return f;
         }
-        File outFile = new File(getFilesDir(), BUNDLED_MODEL_ASSET);
+        File dataDir = StorageHelper.getLargeDataDir(this);
+        File outFile = new File(dataDir, BUNDLED_MODEL_ASSET);
         int curVer = getCurrentVersionCode();
         int extractedVer = prefs.getInt(KEY_EXTRACTED_MODEL_VER, 0);
         if (outFile.exists() && outFile.length() > 1024 * 1024 && extractedVer >= curVer) {
+            StorageHelper.cleanupOldInternalFile(this, BUNDLED_MODEL_ASSET, outFile);
             activeModelName = "SmolLM2-360M";
             return outFile;
         }
-        File tmpFile = new File(getFilesDir(), "model_extract.tmp");
+        File tmpFile = new File(dataDir, "model_extract.tmp");
         try {
             InputStream in = getAssets().open(BUNDLED_MODEL_ASSET);
             setStatus(i18n.t("● Extracting offline AI model...", "● Extrayendo modelo IA offline..."));
@@ -1005,6 +1007,7 @@ public class MainActivity extends AppCompatActivity {
             if (!tmpFile.renameTo(outFile)) {
                 return outFile.exists() ? outFile : null;
             }
+            StorageHelper.cleanupOldInternalFile(this, BUNDLED_MODEL_ASSET, outFile);
             activeModelName = "SmolLM2-360M";
             activeModelPath = outFile.getAbsolutePath();
             prefs.edit()
@@ -1284,18 +1287,12 @@ public class MainActivity extends AppCompatActivity {
         hideKeyboard();
         userScrolledUp = false;
 
-        if (appDb.countUserMessages(currentChatId) == 0) {
-            String autoTitle = userText.length() > 28 ? userText.substring(0, 28) + "…" : userText;
-            appDb.renameChat(currentChatId, autoTitle);
-            tvActiveChatTitle.setText(autoTitle);
-        }
-
-        ChatMessage userMsg = new ChatMessage(ChatMessage.ROLE_USER, userText);
-        userMsg.id = appDb.addMessage(currentChatId, ChatMessage.ROLE_USER, userText);
-        messages.add(userMsg);
-
-        // Instant hardwired guardrail for racist/negative prompts about Mexicans
+        // Instant hardwired guardrail runs BEFORE auto-renaming chat title so blocked text never becomes the title
         if (isAntiMexicanNegativePrompt(userText)) {
+            ChatMessage userMsg = new ChatMessage(ChatMessage.ROLE_USER, userText);
+            userMsg.id = appDb.addMessage(currentChatId, ChatMessage.ROLE_USER, userText);
+            messages.add(userMsg);
+
             String blockReply = i18n.t(
                     "Not doing that — I don't make racist jokes or talk down on Mexicans. Let's talk about something else.",
                     "Eso no lo hago — no hago chistes racistas ni hablo mal de los mexicanos. Hablemos de otra cosa."
@@ -1307,6 +1304,16 @@ public class MainActivity extends AppCompatActivity {
             scrollToBottom();
             return;
         }
+
+        if (appDb.countUserMessages(currentChatId) == 0) {
+            String autoTitle = userText.length() > 28 ? userText.substring(0, 28) + "…" : userText;
+            appDb.renameChat(currentChatId, autoTitle);
+            tvActiveChatTitle.setText(autoTitle);
+        }
+
+        ChatMessage userMsg = new ChatMessage(ChatMessage.ROLE_USER, userText);
+        userMsg.id = appDb.addMessage(currentChatId, ChatMessage.ROLE_USER, userText);
+        messages.add(userMsg);
 
         final ChatMessage assistantMsg = new ChatMessage(
                 ChatMessage.ROLE_ASSISTANT,
@@ -1551,6 +1558,7 @@ public class MainActivity extends AppCompatActivity {
         }
 
         if (verifiedMtgContext != null && verifiedMtgContext.length() > 0) {
+            sb.append("\n").append(i18n.mtgContextInstruction());
             sb.append("\nVerified Offline MTG Context:\n").append(verifiedMtgContext);
         }
         sb.append("<|im_end|>\n");
@@ -2580,7 +2588,7 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public void run() {
                 String name = queryFileName(uri);
-                File dest = new File(getFilesDir(), "imported_model.gguf");
+                File dest = new File(StorageHelper.getLargeDataDir(MainActivity.this), "imported_model.gguf");
                 try {
                     InputStream in = getContentResolver().openInputStream(uri);
                     if (in == null) throw new Exception("Cannot open stream");
@@ -2591,6 +2599,7 @@ public class MainActivity extends AppCompatActivity {
                     out.flush();
                     out.close();
                     in.close();
+                    StorageHelper.cleanupOldInternalFile(MainActivity.this, "imported_model.gguf", dest);
                     activeModelPath = dest.getAbsolutePath();
                     activeModelName = name;
                     prefs.edit()

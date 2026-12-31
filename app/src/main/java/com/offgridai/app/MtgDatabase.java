@@ -184,7 +184,7 @@ public class MtgDatabase {
 
     public MtgDatabase(Context context) {
         this.context = context.getApplicationContext();
-        this.dbFile = new File(this.context.getFilesDir(), DB_NAME);
+        this.dbFile = new File(StorageHelper.getLargeDataDir(this.context), DB_NAME);
         this.metaPrefs = this.context.getSharedPreferences(PREFS_META, Context.MODE_PRIVATE);
     }
 
@@ -290,7 +290,7 @@ public class MtgDatabase {
     }
 
     private boolean extractBundledDb() {
-        File tmp = new File(context.getFilesDir(), "mtg_extract.tmp");
+        File tmp = new File(dbFile.getParentFile(), "mtg_extract.tmp");
         InputStream raw = null;
         GZIPInputStream gis = null;
         FileOutputStream fos = null;
@@ -320,6 +320,7 @@ public class MtgDatabase {
                 lastError = "Could not move extracted MTG DB into place.";
                 return false;
             }
+            StorageHelper.cleanupOldInternalFile(context, DB_NAME, dbFile);
             metaPrefs.edit()
                     .putInt(KEY_EXTRACTED_VER, getAppVersionCode())
                     .remove(KEY_MANUAL_UPDATE)
@@ -838,7 +839,7 @@ public class MtgDatabase {
      *  - Atomically swaps DB only after validating >= 10,000 cards were indexed
      */
     public boolean updateFromScryfallOnline(UpdateProgress cb) {
-        File tmpDbFile = new File(context.getFilesDir(), "mtg_update_tmp.db");
+        File tmpDbFile = new File(dbFile.getParentFile(), "mtg_update_tmp.db");
         SQLiteDatabase tmpDb = null;
         try {
             // Snapshot existing rules/glossary/guides before network download
