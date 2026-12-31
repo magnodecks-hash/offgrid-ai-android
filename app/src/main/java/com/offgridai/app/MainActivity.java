@@ -10,6 +10,7 @@ import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.graphics.Color;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
@@ -75,6 +76,7 @@ public class MainActivity extends AppCompatActivity {
     private static final String KEY_ACTIVE_DECK = "active_deck_id";
     private static final String KEY_EXTRACTED_MODEL_VER = "extracted_model_ver";
     private static final String KEY_CHAT_HISTORY = "use_chat_history";
+    private static final String KEY_CPU_THREADS = "cpu_threads";
 
     private static final String BUNDLED_MODEL_ASSET = "model.gguf";
     private static final int REQ_PICK_GGUF = 2001;
@@ -169,9 +171,11 @@ public class MainActivity extends AppCompatActivity {
     // Settings Tab
     private TextView tvSecAiTitle, tvLblSysPrompt, tvHelpSysPrompt, tvLblExtraPrompt, tvHelpExtraPrompt;
     private TextView tvSecPerfTitle, tvSettingsModelInfo, tvLblMaxTok, tvHelpMaxTok, tvLblTemp, tvHelpTemp, tvLblCtx, tvHelpCtx;
+    private TextView tvLblThreads, tvHelpThreads;
     private TextView tvSecMtgTitle, tvSettingsMtgInfo, tvSecPinTitle, tvAutoLockLabel, tvTextSizeLabel;
     private Button btnResetPrompt, btnToggleRam, btnImportGguf, btnSaveAiSettings;
     private Button btnTokShort, btnTokMed, btnTokLong, btnTempFocused, btnTempBalanced, btnTempCreative;
+    private Button btnThreads2, btnThreads3, btnThreads4;
     private Button btnSettingsMtgUpdate, btnSetPin, btnDisablePin, btnExportBackup, btnImportBackup, btnDeleteAllChats;
     private EditText etSettingsSysPrompt, etSettingsExtraPrompt, etSettingsMaxTokens, etSettingsTemp, etSettingsCtx;
     private SeekBar sbTextSize;
@@ -186,10 +190,11 @@ public class MainActivity extends AppCompatActivity {
     private String systemPrompt;
     private String extraPrompt;
     private String activeModelPath = "";
-    private String activeModelName = "SmolLM2-360M";
+    private String activeModelName = "SmolLM2";
     private int maxTokens = 220;
     private float temperature = 0.65f;
-    private int ctxSize = 768;
+    private int ctxSize = 512;
+    private int cpuThreads = 2;
     private float textSizeSp = 14f;
 
     @Override
@@ -202,10 +207,12 @@ public class MainActivity extends AppCompatActivity {
         systemPrompt = prefs.getString(KEY_SYS_PROMPT, "");
         extraPrompt = prefs.getString(KEY_EXTRA_PROMPT, "");
         activeModelPath = prefs.getString(KEY_MODEL_PATH, "");
-        activeModelName = prefs.getString(KEY_MODEL_NAME, "SmolLM2-360M");
+        activeModelName = prefs.getString(KEY_MODEL_NAME, "SmolLM2");
         maxTokens = prefs.getInt(KEY_MAX_TOKENS, 220);
         temperature = prefs.getFloat(KEY_TEMP, 0.65f);
-        ctxSize = prefs.getInt(KEY_CTX, 768);
+        int defaultCtx = is64BitDevice() ? 768 : 512;
+        ctxSize = prefs.getInt(KEY_CTX, defaultCtx);
+        cpuThreads = Math.max(1, Math.min(4, prefs.getInt(KEY_CPU_THREADS, 2)));
         textSizeSp = prefs.getFloat(KEY_TEXT_SIZE, 14f);
         useChatHistory = prefs.getBoolean(KEY_CHAT_HISTORY, false);
 
@@ -380,6 +387,11 @@ public class MainActivity extends AppCompatActivity {
         tvLblCtx = findViewById(R.id.tvLblCtx);
         tvHelpCtx = findViewById(R.id.tvHelpCtx);
         etSettingsCtx = findViewById(R.id.etSettingsCtx);
+        tvLblThreads = findViewById(R.id.tvLblThreads);
+        tvHelpThreads = findViewById(R.id.tvHelpThreads);
+        btnThreads2 = findViewById(R.id.btnThreads2);
+        btnThreads3 = findViewById(R.id.btnThreads3);
+        btnThreads4 = findViewById(R.id.btnThreads4);
         btnSaveAiSettings = findViewById(R.id.btnSaveAiSettings);
 
         tvSecMtgTitle = findViewById(R.id.tvSecMtgTitle);
@@ -638,6 +650,10 @@ public class MainActivity extends AppCompatActivity {
         btnTempBalanced.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { setTempPreset(0.65f); } });
         btnTempCreative.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { setTempPreset(1.0f); } });
 
+        btnThreads2.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { setCpuThreadsPreset(2); } });
+        btnThreads3.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { setCpuThreadsPreset(3); } });
+        btnThreads4.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { setCpuThreadsPreset(4); } });
+
         btnToggleRam.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { toggleAiRam(); } });
         btnImportGguf.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { pickFile(REQ_PICK_GGUF); } });
         btnSaveAiSettings.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { saveAiSettings(); } });
@@ -855,8 +871,13 @@ public class MainActivity extends AppCompatActivity {
 
         tvLblCtx.setText(i18n.t("Short-Term Memory (Context)", "Memoria a Corto Plazo (Contexto)"));
         tvHelpCtx.setText(i18n.t(
-                "How much of the current chat the AI holds in RAM at once. Keep at 512–768 on 1 GB RAM phones to avoid crashes.",
-                "Cuánto del chat actual guarda la IA en RAM a la vez. Déjalo en 512–768 en equipos de 1 GB RAM para evitar cierres."
+                "How much of the current chat the AI holds in RAM at once. Keep at 512 on 32-bit / 1 GB RAM tablets to avoid swapping.",
+                "Cuánto del chat actual guarda la IA en RAM a la vez. Déjalo en 512 en tablets de 32-bit / 1 GB RAM para mayor fluidez."
+        ));
+        tvLblThreads.setText(i18n.t("CPU Threads (Speed)", "Hilos de CPU (Velocidad)"));
+        tvHelpThreads.setText(i18n.t(
+                "How many CPU cores the AI uses. Keep at 2 for safety; try 3 or 4 on quad-core tablets for faster replies.",
+                "Cuántos núcleos usa la IA. Déjalo en 2 por seguridad; prueba 3 o 4 en tablets de 4 núcleos para respuestas más rápidas."
         ));
         btnSaveAiSettings.setText(i18n.t("Save AI Settings", "Guardar Ajustes de IA"));
 
@@ -937,6 +958,20 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    private static boolean is64BitDevice() {
+        if (Build.VERSION.SDK_INT >= 21) {
+            return Build.SUPPORTED_64_BIT_ABIS != null && Build.SUPPORTED_64_BIT_ABIS.length > 0;
+        }
+        return false;
+    }
+
+    private static String detectBundledModelName(File modelFile) {
+        if (modelFile != null && modelFile.exists() && modelFile.length() < 180L * 1024L * 1024L) {
+            return "SmolLM2-135M";
+        }
+        return "SmolLM2-360M";
+    }
+
     private void loadAiModelInternal() {
         if (!LlamaEngine.isNativeLibraryAvailable()) {
             setStatus(i18n.t("● Native AI lib missing", "● Falta biblioteca nativa IA"));
@@ -954,14 +989,15 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
 
-        int threads = Math.max(1, Math.min(2, Runtime.getRuntime().availableProcessors()));
+        int maxCores = Math.max(1, Runtime.getRuntime().availableProcessors());
+        int threads = Math.max(1, Math.min(cpuThreads, maxCores));
         boolean ok = engine.nativeLoadModel(modelFile.getAbsolutePath(), ctxSize, threads, 32);
         isModelLoading = false;
 
         if (ok) {
             activeModelPath = modelFile.getAbsolutePath();
             MtgDatabase.DbStats st = mtgDb.getStats();
-            setStatus("● Offline • " + activeModelName + " • MTG (" + st.cardCount + ")");
+            setStatus("● Offline • " + activeModelName + " (" + threads + "T) • MTG (" + st.cardCount + ")");
         } else {
             setStatus(i18n.t("● AI load failed (low RAM?) • MTG Ready", "● Error IA (poca RAM) • MTG Lista"));
         }
@@ -986,7 +1022,7 @@ public class MainActivity extends AppCompatActivity {
         int extractedVer = prefs.getInt(KEY_EXTRACTED_MODEL_VER, 0);
         if (outFile.exists() && outFile.length() > 1024 * 1024 && extractedVer >= curVer) {
             StorageHelper.cleanupOldInternalFile(this, BUNDLED_MODEL_ASSET, outFile);
-            activeModelName = "SmolLM2-360M";
+            activeModelName = detectBundledModelName(outFile);
             return outFile;
         }
         File tmpFile = new File(dataDir, "model_extract.tmp");
@@ -1008,7 +1044,7 @@ public class MainActivity extends AppCompatActivity {
                 return outFile.exists() ? outFile : null;
             }
             StorageHelper.cleanupOldInternalFile(this, BUNDLED_MODEL_ASSET, outFile);
-            activeModelName = "SmolLM2-360M";
+            activeModelName = detectBundledModelName(outFile);
             activeModelPath = outFile.getAbsolutePath();
             prefs.edit()
                     .putInt(KEY_EXTRACTED_MODEL_VER, curVer)
@@ -2434,6 +2470,22 @@ public class MainActivity extends AppCompatActivity {
         highlightPresets();
     }
 
+    private void setCpuThreadsPreset(int val) {
+        if (isGenerating || isModelLoading) {
+            toast(i18n.t("Wait for the AI to finish first.", "Espera a que la IA termine primero."));
+            return;
+        }
+        int maxCores = Math.max(1, Runtime.getRuntime().availableProcessors());
+        int clamped = Math.max(1, Math.min(val, maxCores));
+        cpuThreads = clamped;
+        prefs.edit().putInt(KEY_CPU_THREADS, cpuThreads).apply();
+        highlightPresets();
+        toast(i18n.t("CPU Threads set to " + clamped + ". Reloading AI…", "Hilos CPU: " + clamped + ". Recargando IA…"));
+        if (engine.nativeIsLoaded()) {
+            new Thread(new Runnable() { @Override public void run() { loadAiModelInternal(); } }).start();
+        }
+    }
+
     private void highlightPresets() {
         btnTokShort.setBackgroundResource(maxTokens <= 140 ? R.drawable.bg_chip_jade : R.drawable.bg_chip);
         btnTokMed.setBackgroundResource(maxTokens > 140 && maxTokens <= 300 ? R.drawable.bg_chip_jade : R.drawable.bg_chip);
@@ -2442,6 +2494,10 @@ public class MainActivity extends AppCompatActivity {
         btnTempFocused.setBackgroundResource(temperature <= 0.45f ? R.drawable.bg_chip_gold : R.drawable.bg_chip);
         btnTempBalanced.setBackgroundResource(temperature > 0.45f && temperature <= 0.85f ? R.drawable.bg_chip_gold : R.drawable.bg_chip);
         btnTempCreative.setBackgroundResource(temperature > 0.85f ? R.drawable.bg_chip_gold : R.drawable.bg_chip);
+
+        btnThreads2.setBackgroundResource(cpuThreads <= 2 ? R.drawable.bg_chip_jade : R.drawable.bg_chip);
+        btnThreads3.setBackgroundResource(cpuThreads == 3 ? R.drawable.bg_chip_jade : R.drawable.bg_chip);
+        btnThreads4.setBackgroundResource(cpuThreads >= 4 ? R.drawable.bg_chip_jade : R.drawable.bg_chip);
     }
 
     private void refreshSettingsFields() {
